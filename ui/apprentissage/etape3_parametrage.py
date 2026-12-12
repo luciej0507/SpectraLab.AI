@@ -165,7 +165,7 @@ def section_validation(config):
         # l'ancien entraînement terminé, arrêté ou en erreur.
         # Son job et ses fichiers sont conservés. Sans effet si un
         # entraînement attend ou tourne encore.
-        oublier_run()
+        oublier_run(st.session_state.get("username"))
 
         # La configuration est transmise à l'étape suivante, et le format
         # de patches choisi ici devient celui du parcours

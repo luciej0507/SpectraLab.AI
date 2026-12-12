@@ -335,7 +335,8 @@ def preparer_dataset(tmp_path, avec_val=False):
 
 
 def lancer_un_entrainement(tmp_path, **options):
-    """Lance un entraînement sur un faux dataset complet."""
+    """Lance un entraînement sur un faux dataset complet (pour alice par défaut)."""
+    options.setdefault("utilisateur", "alice")
     dataset = preparer_dataset(tmp_path, avec_val=True)
     return gestion_entrainement.lancer_entrainement(
         dataset, config_entrainement(), gpu=1, **options
@@ -394,14 +395,14 @@ def test_lancer_entrainement_avec_validation_exige_le_csv_val(jobs, tmp_path):
 
 def test_lire_run_en_cours_sans_job_renvoie_none():
     """Sans entraînement lancé, il n'y a rien à suivre."""
-    assert gestion_entrainement.lire_run_en_cours() is None
+    assert gestion_entrainement.lire_run_en_cours("alice") is None
 
 
 def test_run_en_attente(jobs, tmp_path):
     """Un entraînement en attente est vivant, sans dossier, et se lit comme un démarrage."""
     lancer_un_entrainement(tmp_path)
 
-    run = gestion_entrainement.lire_run_en_cours()
+    run = gestion_entrainement.lire_run_en_cours("alice")
 
     assert run["vivant"] is True
     assert run["en_attente"] is True
@@ -426,7 +427,7 @@ def test_run_en_cours_lit_les_fichiers_du_run(jobs, tmp_path):
     (dossier / "train.log").write_text("ligne 1\nligne 2\n")
     file_jobs.mettre_a_jour(jobs, job_id, dossier=str(dossier), pid=123)
 
-    run = gestion_entrainement.lire_run_en_cours()
+    run = gestion_entrainement.lire_run_en_cours("alice")
 
     assert run["vivant"] is True
     assert run["en_attente"] is False
@@ -448,7 +449,7 @@ def test_run_termine(jobs, tmp_path):
     file_jobs.mettre_a_jour(jobs, job_id, dossier=str(dossier))
     file_jobs.terminer_job(jobs, job_id, file_jobs.TERMINE)
 
-    run = gestion_entrainement.lire_run_en_cours()
+    run = gestion_entrainement.lire_run_en_cours("alice")
 
     assert run["vivant"] is False
     assert etat_du_run(run) == "termine"
@@ -457,9 +458,9 @@ def test_run_termine(jobs, tmp_path):
 def test_run_annule_avant_son_demarrage_se_lit_comme_arrete(jobs, tmp_path):
     """Annulé en attente : pas de status.json, mais l'interface voit un arrêt."""
     lancer_un_entrainement(tmp_path)
-    gestion_entrainement.arreter_entrainement()
+    gestion_entrainement.arreter_entrainement("alice")
 
-    run = gestion_entrainement.lire_run_en_cours()
+    run = gestion_entrainement.lire_run_en_cours("alice")
 
     assert run["vivant"] is False
     assert etat_du_run(run) == "arrete"
@@ -471,7 +472,7 @@ def test_run_en_erreur_affiche_le_message_du_worker(jobs, tmp_path):
     demarrer(jobs)
     file_jobs.terminer_job(jobs, job_id, file_jobs.ERREUR, "Le script s'est arrêté (code 1).")
 
-    run = gestion_entrainement.lire_run_en_cours()
+    run = gestion_entrainement.lire_run_en_cours("alice")
 
     assert etat_du_run(run) == "erreur"
     assert "code 1" in run["statut"]["message"]
@@ -483,7 +484,7 @@ def test_run_interrompu_se_lit_comme_une_erreur(jobs, tmp_path):
     demarrer(jobs)
     file_jobs.marquer_interrompus(jobs)
 
-    run = gestion_entrainement.lire_run_en_cours()
+    run = gestion_entrainement.lire_run_en_cours("alice")
 
     assert run["vivant"] is False
     assert run["etat_job"] == file_jobs.INTERROMPU
@@ -500,7 +501,7 @@ def test_run_ne_depend_pas_du_numero_de_processus(jobs, tmp_path):
     gestion_entrainement.ecrire_json(dossier / "status.json", {"state": "running"})
     file_jobs.mettre_a_jour(jobs, job_id, dossier=str(dossier), pid=999999)
 
-    run = gestion_entrainement.lire_run_en_cours()
+    run = gestion_entrainement.lire_run_en_cours("alice")
 
     assert run["vivant"] is True
     assert etat_du_run(run) == "en_cours"
@@ -515,17 +516,17 @@ def test_arreter_un_entrainement_en_cours_demande_l_arret_au_worker(jobs, tmp_pa
     job_id = lancer_un_entrainement(tmp_path)
     demarrer(jobs)
 
-    gestion_entrainement.arreter_entrainement()
+    gestion_entrainement.arreter_entrainement("alice")
 
     assert file_jobs.arret_est_demande(jobs, job_id) is True
-    run = gestion_entrainement.lire_run_en_cours()
+    run = gestion_entrainement.lire_run_en_cours("alice")
     assert run["vivant"] is True  # pas encore arrêté par le worker
     assert run["arret_demande"] is True
 
 
 def test_arreter_sans_entrainement_ne_fait_rien():
     """Arrêter quand rien ne tourne ne provoque pas d'erreur."""
-    gestion_entrainement.arreter_entrainement()
+    gestion_entrainement.arreter_entrainement("alice")
 
 
 def test_oublier_run_retire_un_entrainement_termine(jobs, tmp_path):
@@ -534,9 +535,9 @@ def test_oublier_run_retire_un_entrainement_termine(jobs, tmp_path):
     demarrer(jobs)
     file_jobs.terminer_job(jobs, job_id, file_jobs.TERMINE)
 
-    gestion_entrainement.oublier_run()
+    gestion_entrainement.oublier_run("alice")
 
-    assert gestion_entrainement.lire_run_en_cours() is None
+    assert gestion_entrainement.lire_run_en_cours("alice") is None
     # Et un nouvel entraînement peut être lancé
     lancer_un_entrainement(tmp_path)
 
@@ -546,9 +547,9 @@ def test_oublier_run_ne_retire_pas_un_entrainement_en_cours(jobs, tmp_path):
     lancer_un_entrainement(tmp_path)
     demarrer(jobs)
 
-    gestion_entrainement.oublier_run()
+    gestion_entrainement.oublier_run("alice")
 
-    assert gestion_entrainement.lire_run_en_cours() is not None
+    assert gestion_entrainement.lire_run_en_cours("alice") is not None
 
 
 # ---------------------------------------------------------------------------
@@ -606,7 +607,64 @@ def test_arret_d_entrainement_de_bout_en_bout(jobs, monkeypatch, tmp_path):
 
     worker.traiter_un_job(jobs)
 
-    run = gestion_entrainement.lire_run_en_cours()
+    run = gestion_entrainement.lire_run_en_cours("alice")
     assert run["vivant"] is False
     assert etat_du_run(run) == "arrete"
     assert gestion_entrainement.lire_json(dossier / "status.json")["state"] == "stopped"
+
+
+# ---------------------------------------------------------------------------
+# Entraînement : chaque utilisateur ne voit que le sien
+# ---------------------------------------------------------------------------
+
+def test_un_autre_utilisateur_ne_voit_pas_l_entrainement(jobs, tmp_path):
+    """L'entraînement d'alice n'apparaît pas chez bob, ni sans nom d'utilisateur."""
+    lancer_un_entrainement(tmp_path)
+
+    assert gestion_entrainement.lire_run_en_cours("bob") is None
+    assert gestion_entrainement.lire_run_en_cours(None) is None
+    assert gestion_entrainement.lire_run_en_cours("alice") is not None
+
+
+def test_un_autre_utilisateur_ne_peut_pas_arreter_l_entrainement(jobs, tmp_path):
+    """Un arrêt demandé par bob ne touche pas l'entraînement d'alice."""
+    job_id = lancer_un_entrainement(tmp_path)
+    demarrer(jobs)
+
+    gestion_entrainement.arreter_entrainement("bob")
+    gestion_entrainement.arreter_entrainement(None)
+
+    assert file_jobs.arret_est_demande(jobs, job_id) is False
+
+
+def test_un_autre_utilisateur_ne_peut_pas_masquer_l_entrainement(jobs, tmp_path):
+    """Bob ne peut pas retirer de l'écran le run terminé d'alice."""
+    job_id = lancer_un_entrainement(tmp_path)
+    demarrer(jobs)
+    file_jobs.terminer_job(jobs, job_id, file_jobs.TERMINE)
+
+    gestion_entrainement.oublier_run("bob")
+
+    assert gestion_entrainement.lire_run_en_cours("alice") is not None
+
+
+def test_le_run_de_chacun_reste_visible_apres_celui_d_un_autre(jobs, tmp_path):
+    """Le run terminé d'alice reste chez elle, même si bob en lance un ensuite."""
+    job_alice = lancer_un_entrainement(tmp_path)
+    demarrer(jobs)
+    file_jobs.terminer_job(jobs, job_alice, file_jobs.TERMINE)
+    job_bob = lancer_un_entrainement(tmp_path, utilisateur="bob")
+
+    assert gestion_entrainement.lire_run_en_cours("alice")["job_id"] == job_alice
+    assert gestion_entrainement.lire_run_en_cours("bob")["job_id"] == job_bob
+
+
+def test_le_refus_ne_dit_pas_qui_a_lance_l_entrainement(jobs, tmp_path):
+    """Un seul entraînement à la fois : bob est prévenu sans détail sur alice."""
+    lancer_un_entrainement(tmp_path)
+
+    with pytest.raises(RuntimeError, match="autre utilisateur") as erreur:
+        lancer_un_entrainement(tmp_path, utilisateur="bob")
+
+    assert "alice" not in str(erreur.value)
+    assert jobs.count_documents({}) == 1

@@ -362,7 +362,7 @@ def boutons_arret():
         oui, non = st.columns(2)
         if oui.button("Oui, arrêter", type="primary", width="stretch"):
             with st.spinner("Arrêt en cours..."):
-                arreter_entrainement()
+                arreter_entrainement(st.session_state.get("username"))
             st.session_state[etat.CONFIRMER_ARRET] = False
             st.rerun()
         if non.button("Annuler", width="stretch"):
@@ -493,7 +493,7 @@ def suivi_entrainement(etait_actif):
     Affiche l'état de l'entraînement. Cette fonction est un fragment : tant que
     l'entraînement est actif, elle se relance toute seule sans recharger la page.
     """
-    run = lire_run_en_cours()
+    run = lire_run_en_cours(st.session_state.get("username"))
     if run is None:
         st.rerun()
 
@@ -554,7 +554,7 @@ def suivi_entrainement(etait_actif):
             if not run["arret_demande"]:
                 boutons_arret()
         elif st.button("Nouvel entraînement", width="stretch"):
-            oublier_run()
+            oublier_run(st.session_state.get("username"))
             st.rerun()
 
 
@@ -580,7 +580,7 @@ def etape_lancement():
     st.markdown(css_cartes_gpu(), unsafe_allow_html=True)
 
     # Un entraînement existe déjà (en cours ou terminé) : on affiche son suivi
-    run = lire_run_en_cours()
+    run = lire_run_en_cours(st.session_state.get("username"))
     if run is not None:
         section_suivi(run)
         return
