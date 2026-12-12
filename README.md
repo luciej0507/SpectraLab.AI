@@ -53,7 +53,7 @@ Puis ouvrir `.env` et renseigner ces quatre lignes :
 - `MONGO_DB_NAME` : le nom de la base de données.
 - `DATASETS_PATH` : le dossier du serveur qui contient les datasets.
 - `DONNEES_APP_PATH` : le dossier du projet sur le serveur (celui qui contient `entrainements/` et `suivi_patching/`).
-- `MLFLOW_URL_PUBLIQUE` : l'adresse de MLflow ouverte dans le navigateur, par exemple `http://nom-du-serveur:5000`.
+- `MLFLOW_URL_PUBLIQUE` : l'adresse de MLflow ouverte dans le navigateur : `http://localhost:5000` (voir « Ouvrir MLflow » plus bas).
 
 Les autres lignes du fichier sont déjà réglées par Docker, il n'y a rien à faire.
 
@@ -84,6 +84,23 @@ Le script demande un nom d'utilisateur et un mot de passe.
 ### 5. Ouvrir le site
 
 Aller sur http://localhost:8501. Si le serveur est distant, remplacer `localhost` par le nom du serveur, ou utiliser une redirection de port SSH ou VS Code.
+
+## Ouvrir MLflow
+
+MLflow n'a pas de mot de passe. Son port (5000) est donc ouvert seulement sur le serveur lui-même : l'adresse `http://nom-du-serveur:5000` ne fonctionne pas.
+
+Depuis son ordinateur, il faut rediriger le port 5000 :
+
+- avec VS Code connecté au serveur : onglet **Ports**, puis **Forward a Port**, et saisir `5000` ;
+- ou avec SSH, dans un terminal à laisser ouvert :
+
+```bash
+ssh -L 5000:localhost:5000 utilisateur@nom-du-serveur
+```
+
+Ouvrir ensuite http://localhost:5000.
+
+Limite connue : toute personne qui a un compte sur le serveur peut encore accéder à MLflow.
 
 ## Commandes utiles
 

@@ -41,8 +41,11 @@ services:
     build: ./docker/mlflow
     container_name: spectralab_mlflow
     restart: unless-stopped
+    # MLflow n'a pas de mot de passe : le port est ouvert seulement sur le
+    # serveur lui-même (127.0.0.1), pas sur le réseau. Depuis son ordinateur,
+    # on y accède avec une redirection de port (voir le README).
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     # La base MLflow et les artefacts sont dans le dossier "entrainements"
     # du projet (même chemin que sur le serveur, donc anciens runs conservés).
     volumes:
