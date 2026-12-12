@@ -21,7 +21,13 @@ from pathlib import Path
 
 import streamlit as st
 
-from modules.comptes.auth import get_current_role, is_logged_in, logout_user
+from modules.comptes.auth import (
+    get_current_role,
+    is_logged_in,
+    logout_user,
+    restaurer_session,
+)
+from modules.comptes.sessions import NOM_COOKIE
 
 # Informations affichées dans l'en-tête et dans le pied de page.
 NOM_APPLI = "SpectraLab.AI"  # à modifier ici uniquement
@@ -153,6 +159,25 @@ def configurer_page(titre: str) -> None:
     # layout="wide" utilise toute la largeur disponible (le plafond est
     # ensuite géré par le CSS de l'en-tête).
     st.set_page_config(page_title=titre, layout="wide")
+    # Retrouve la personne connectée (après un F5) avant d'afficher la page
+    restaurer_session()
+
+
+def ecrire_cookie_session() -> None:
+    """
+    Après une connexion, enregistre le jeton dans un cookie du navigateur.
+
+    C'est un cookie "de session" : sans date de fin, le navigateur le supprime
+    à sa fermeture. SameSite=Strict empêche un autre site de l'utiliser.
+    """
+    jeton = st.session_state.pop("cookie_a_ecrire", None)
+    if jeton:
+        # Le jeton ne contient que des lettres, des chiffres, "-" et "_"
+        st.html(
+            f"<script>document.cookie = "
+            f"'{NOM_COOKIE}={jeton}; path=/; SameSite=Strict';</script>",
+            unsafe_allow_javascript=True,
+        )
 
 
 def render_topnav(page_courante: str) -> None:
@@ -166,6 +191,7 @@ def render_topnav(page_courante: str) -> None:
             aucun lien n'est souligné.
     """
     st.html(f"<style>{CSS}</style>")
+    ecrire_cookie_session()
 
     connecte = is_logged_in()
 

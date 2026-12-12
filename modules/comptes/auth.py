@@ -10,6 +10,13 @@ from typing import Optional
 import bcrypt
 import streamlit as st
 
+from modules.comptes.sessions import (
+    NOM_COOKIE,
+    creer_session,
+    get_sessions_collection,
+    lire_session,
+    supprimer_session,
+)
 from modules.db_mongo import get_users_collection
 
 
@@ -60,11 +67,55 @@ def login_user(user: dict) -> None:
 
     La session est d'abord vidée : si quelqu'un se connecte sans s'être
     déconnecté avant, rien ne reste de la session précédente.
+
+    Une session est aussi créée en base, pour rester connecté après un F5.
+    Le cookie sera écrit par l'en-tête de la page suivante (ui/topnav.py).
     """
     st.session_state.clear()
+    _remplir_session(user)
+    jeton = creer_session(get_sessions_collection(), user["_id"])
+    st.session_state["jeton_session"] = jeton
+    st.session_state["cookie_a_ecrire"] = jeton
+
+
+def _remplir_session(user: dict) -> None:
+    """Note dans la session Streamlit qui est connecté, et avec quel rôle."""
     st.session_state["logged_in"] = True
     st.session_state["username"] = user["username"]
     st.session_state["role"] = user["role"]
+
+
+def restaurer_session() -> None:
+    """
+    À appeler au début de chaque page.
+
+    - Après un F5, st.session_state est vide : on lit le cookie pour retrouver
+      la personne connectée.
+    - Sinon, on vérifie que la session n'a pas expiré et que le compte existe
+      toujours. Le rôle est relu dans la base.
+    """
+    if is_logged_in():
+        jeton = st.session_state.get("jeton_session")
+        if not jeton:
+            return
+    else:
+        jeton = st.context.cookies.get(NOM_COOKIE)
+        if not jeton:
+            return
+
+    user = None
+    user_id = lire_session(get_sessions_collection(), jeton)
+    if user_id is not None:
+        user = get_users_collection().find_one({"_id": user_id})
+
+    if user is None or not user.get("password_hash"):
+        # Session expirée ou fermée, ou compte supprimé : on déconnecte
+        if is_logged_in():
+            st.session_state.clear()
+        return
+
+    _remplir_session(user)
+    st.session_state["jeton_session"] = jeton
 
 
 def logout_user() -> None:
@@ -74,7 +125,12 @@ def logout_user() -> None:
     On vide tout, et pas seulement quelques clés : ainsi, aucune donnée des
     pages (dataset choisi, import en cours, messages...) ne reste visible
     pour la personne qui se connectera ensuite dans le même onglet.
+
+    La session est aussi supprimée en base : l'ancien cookie ne sert plus à rien.
     """
+    jeton = st.session_state.get("jeton_session")
+    if jeton:
+        supprimer_session(get_sessions_collection(), jeton)
     st.session_state.clear()
 
 

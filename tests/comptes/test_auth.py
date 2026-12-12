@@ -7,11 +7,20 @@ Deux éléments sont remplacés pendant les tests (avec monkeypatch) :
 - st.session_state : simple dictionnaire (fixture session_state du conftest)
 """
 
+import mongomock
 import bcrypt
 import pytest
 import streamlit as st
 
 from modules.comptes import auth
+
+
+@pytest.fixture(autouse=True)
+def sessions(monkeypatch):
+    """Fausse collection "sessions" : aucune connexion à la vraie base."""
+    collection = mongomock.MongoClient().db.sessions
+    monkeypatch.setattr(auth, "get_sessions_collection", lambda: collection)
+    return collection
 
 
 @pytest.fixture
@@ -128,7 +137,7 @@ def test_etat_initial_non_connecte(session_state):
 
 def test_login_user_enregistre_la_session(session_state):
     """login_user remplit la session avec le username et le rôle."""
-    auth.login_user({"username": "alice", "role": "user"})
+    auth.login_user({"_id": 1, "username": "alice", "role": "user"})
 
     assert session_state["logged_in"] is True
     assert session_state["username"] == "alice"
@@ -139,7 +148,7 @@ def test_login_user_enregistre_la_session(session_state):
 
 def test_logout_user_vide_toute_la_session(session_state):
     """logout_user vide toute la session, y compris les données sans rapport."""
-    auth.login_user({"username": "alice", "role": "user"})
+    auth.login_user({"_id": 1, "username": "alice", "role": "user"})
     session_state["autre_donnee"] = "ne doit pas survivre"
 
     auth.logout_user()
@@ -153,7 +162,7 @@ def test_logout_user_vide_toute_la_session(session_state):
 
 def test_logout_user_efface_les_donnees_de_la_page_admin(session_state):
     """logout_user efface aussi le bilan d'import et le dernier compte créé."""
-    auth.login_user({"username": "admin1", "role": "admin"})
+    auth.login_user({"_id": 1, "username": "admin1", "role": "admin"})
     session_state["import_result"] = {"crees": 3}
     session_state["ajout_created"] = {"username": "alice"}
 
@@ -206,7 +215,7 @@ def test_require_role_non_connecte(session_state, messages_erreur):
 
 def test_require_role_mauvais_role(session_state, messages_erreur):
     """Un utilisateur connecté avec un autre rôle est refusé."""
-    auth.login_user({"username": "alice", "role": "user"})
+    auth.login_user({"_id": 1, "username": "alice", "role": "user"})
 
     with pytest.raises(ArretPage):
         auth.require_role("admin")
@@ -216,7 +225,7 @@ def test_require_role_mauvais_role(session_state, messages_erreur):
 
 def test_require_role_bon_role(session_state, messages_erreur):
     """Avec le bon rôle, la page continue : ni erreur ni arrêt."""
-    auth.login_user({"username": "admin1", "role": "admin"})
+    auth.login_user({"_id": 1, "username": "admin1", "role": "admin"})
 
     auth.require_role("admin")
 
