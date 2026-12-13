@@ -4,6 +4,8 @@ tests/inference_api/test_api_evaluation.py : tests des routes de calcul de l'API
 vrai travail sont remplacées par de faux résultats.
 """
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -11,15 +13,26 @@ from api.auth import creer_token
 from api.calculs import CalculEnCours
 from api.crud import modeles
 from api.main import app
-from modules.apprentissage.evaluation import mlflow_run
+from modules.apprentissage.evaluation import mlflow_run, scores
 
 client = TestClient(app)
 
 
+def faux_run(monkeypatch, parametres):
+    """Remplace le run MLflow par un faux run qui a ces paramètres."""
+    run = SimpleNamespace(data=SimpleNamespace(params=parametres))
+    monkeypatch.setattr(mlflow_run, "lire_run", lambda run_id: run)
+
+
 @pytest.fixture(autouse=True)
-def preparer(monkeypatch):
+def preparer(monkeypatch, tmp_path):
     monkeypatch.setenv("JWT_SECRET", "cle_de_test_assez_longue_pour_hs256_32_octets")
     monkeypatch.setattr(modeles, "verifier_proprietaire", lambda run_id, utilisateur: None)
+    # Par défaut : le dataset du modèle est autorisé pour l'utilisateur
+    dataset = str(tmp_path / "dataset_a")
+    monkeypatch.setattr(scores, "DATASETS_PATH", str(tmp_path))
+    faux_run(monkeypatch, {"dataset": dataset})
+    monkeypatch.setattr(modeles, "chemins_datasets_autorises", lambda utilisateur: {"dataset_a": dataset})
 
 
 @pytest.fixture
@@ -82,6 +95,40 @@ def test_lancer_modele_d_un_autre_utilisateur_donne_403(monkeypatch, entete):
 
     monkeypatch.setattr(modeles, "verifier_proprietaire", refuse)
     assert client.post("/evaluation/abc/seuil", headers=entete).status_code == 403
+
+
+def verifier_refus(monkeypatch, entete, etape):
+    """Lance l'étape et vérifie : réponse 403, message clair et aucun calcul lancé."""
+    lances = []
+    monkeypatch.setattr(modeles.calculs, "lancer_calcul", lambda *arguments: lances.append(arguments))
+
+    reponse = client.post(f"/evaluation/abc/{etape}", headers=entete)
+
+    assert reponse.status_code == 403
+    assert "plus accès au dataset" in reponse.json()["detail"]
+    assert lances == []
+
+
+@pytest.mark.parametrize("etape", ["seuil", "test"])
+def test_lancer_apres_retrait_de_l_acces_au_dataset_donne_403(monkeypatch, entete, etape):
+    monkeypatch.setattr(modeles, "chemins_datasets_autorises", lambda utilisateur: {})
+    verifier_refus(monkeypatch, entete, etape)
+
+
+def test_lancer_avec_seulement_un_autre_dataset_autorise_donne_403(monkeypatch, entete, tmp_path):
+    autre = str(tmp_path / "dataset_b")
+    monkeypatch.setattr(modeles, "chemins_datasets_autorises", lambda utilisateur: {"dataset_b": autre})
+    verifier_refus(monkeypatch, entete, "seuil")
+
+
+def test_lancer_un_modele_sans_dataset_donne_403(monkeypatch, entete):
+    faux_run(monkeypatch, {})
+    verifier_refus(monkeypatch, entete, "seuil")
+
+
+def test_lancer_avec_un_dataset_hors_du_dossier_donne_403(monkeypatch, entete):
+    faux_run(monkeypatch, {"dataset": "/etc"})
+    verifier_refus(monkeypatch, entete, "seuil")
 
 
 def test_arreter(monkeypatch, entete):
