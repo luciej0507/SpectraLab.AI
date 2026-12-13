@@ -1,8 +1,9 @@
 """
 modules/jobs.py
 
-File d'attente des traitements lourds (patching et entraînement), stockée
-dans la collection MongoDB "jobs".
+File d'attente des traitements lourds (patching et entraînement), stockée dans
+la collection MongoDB "jobs". Elle sert aussi à suivre les calculs lancés par
+l'API (seuil, test, analyse d'un cube), qui ne passent pas par la file.
 
 Principe : l'application Streamlit ne lance plus aucun calcul. Elle dépose
 une demande (un "job") dans cette collection. Un programme séparé, le
@@ -39,7 +40,9 @@ from modules.db_mongo import get_db
 # Types de job
 TYPE_PATCHING = "patching"
 TYPE_ENTRAINEMENT = "entrainement"
-TYPES = (TYPE_PATCHING, TYPE_ENTRAINEMENT)
+TYPE_EVALUATION = "evaluation"
+TYPE_INFERENCE_CUBE = "inference_cube"
+TYPES = (TYPE_PATCHING, TYPE_ENTRAINEMENT, TYPE_EVALUATION, TYPE_INFERENCE_CUBE)
 
 # États d'un job (mêmes mots que ceux déjà utilisés par l'interface)
 EN_ATTENTE = "en attente"
@@ -48,6 +51,10 @@ TERMINE = "termine"
 ERREUR = "erreur"
 ANNULE = "annule"
 INTERROMPU = "interrompu"
+
+# Qui exécute un job d'évaluation ou d'inférence sur un cube : l'API (calcul sur
+# le processeur). Les jobs sans cette marque sont exécutés par le worker.
+EXECUTEUR_API = "api"
 
 # Un job qui n'est pas fini : il attend ou il tourne
 ETATS_NON_FINIS = (EN_ATTENTE, EN_COURS)
@@ -89,17 +96,21 @@ def _identifiant(job_id) -> Optional[ObjectId]:
 # Création et lecture (côté application)
 # ---------------------------------------------------------------------------
 
-def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None, cle=None):
+def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None, cle=None,
+              executeur=None, demarre=False):
     """
     Dépose une nouvelle demande dans la file d'attente et renvoie son identifiant.
 
-    type_job    : TYPE_PATCHING ou TYPE_ENTRAINEMENT
+    type_job    : TYPE_PATCHING, TYPE_ENTRAINEMENT, TYPE_EVALUATION ou TYPE_INFERENCE_CUBE
     parametres  : tout ce dont le worker a besoin pour lancer le calcul
                   (dictionnaire simple : textes, nombres, listes)
     utilisateur : nom de l'utilisateur qui a lancé la demande (facultatif)
     gpu         : numéro du GPU demandé (facultatif)
     cle         : texte qui identifie la cible du job, par exemple le chemin
                   du dataset. Sert à retrouver le job d'un dataset donné.
+    executeur   : qui exécute le job (EXECUTEUR_API), ou None pour le worker
+    demarre     : True pour créer le job déjà "en cours" (le job n'attend pas
+                  dans la file : celui qui le crée le lance tout de suite, comme l'API)
     """
     if type_job not in TYPES:
         raise ValueError(f"Type de job inconnu : {type_job}")
@@ -107,7 +118,8 @@ def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None,
     maintenant_ = maintenant()
     document = {
         "type": type_job,
-        "etat": EN_ATTENTE,
+        "etat": EN_COURS if demarre else EN_ATTENTE,
+        "executeur": executeur,
         "parametres": parametres,
         "utilisateur": utilisateur,
         "gpu": gpu,
@@ -123,7 +135,7 @@ def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None,
         "dossier": None,
         # Dates
         "cree_le": maintenant_,
-        "demarre_le": None,
+        "demarre_le": maintenant_ if demarre else None,
         "termine_le": None,
         # "Dernière activité" : le worker la rafraîchit régulièrement
         "maj_le": maintenant_,
@@ -139,16 +151,20 @@ def lire_job(jobs, job_id) -> Optional[dict]:
     return jobs.find_one({"_id": identifiant})
 
 
-def dernier_job(jobs, type_job: str, cle=None) -> Optional[dict]:
+def dernier_job(jobs, type_job: str, cle=None, etats=None) -> Optional[dict]:
     """
     Renvoie le job le plus récent d'un type, ou None s'il n'y en a pas.
 
     Si "cle" est donnée (par exemple le chemin d'un dataset), seuls les jobs
     de cette cible sont regardés.
+    Si "etats" est donné (par exemple (TERMINE,)), seuls les jobs dans l'un
+    de ces états sont regardés : on peut ainsi retrouver le dernier job réussi.
     """
     filtre = {"type": type_job}
     if cle is not None:
         filtre["cle"] = cle
+    if etats is not None:
+        filtre["etat"] = {"$in": list(etats)}
     return jobs.find_one(filtre, sort=[("cree_le", DESCENDING), ("_id", DESCENDING)])
 
 
@@ -310,21 +326,30 @@ def terminer_job(jobs, job_id, etat: str, message: str = "") -> bool:
     )
 
 
-def marquer_interrompus(jobs) -> int:
+def marquer_interrompus(jobs, executeur=None) -> int:
     """
-    Passe à "interrompu" tous les jobs restés "en cours". Renvoie leur nombre.
+    Passe à "interrompu" les jobs restés "en cours". Renvoie leur nombre.
 
-    À appeler UNE FOIS au démarrage du worker : si le worker démarre, c'est
-    que l'ancien s'est arrêté, et les calculs qu'il avait lancés se sont
-    arrêtés avec lui. (Cela suppose un seul worker. Avec plusieurs workers,
-    il faudrait distinguer les jobs de chacun.)
+    À appeler UNE FOIS au démarrage du worker (ou de l'API) : si il démarre,
+    c'est que l'ancien s'est arrêté, et les calculs qu'il avait lancés se sont
+    arrêtés avec lui. (Cela suppose un seul worker et une seule API.)
+
+    executeur : EXECUTEUR_API pour les jobs lancés par l'API. Sans valeur
+                (le worker), on ne touche pas aux jobs de l'API.
     """
     maintenant_ = maintenant()
+    filtre = {"etat": EN_COURS}
+    if executeur is None:
+        filtre["executeur"] = {"$ne": EXECUTEUR_API}
+        message = "Le worker s'est arrêté pendant le traitement."
+    else:
+        filtre["executeur"] = executeur
+        message = "L'API s'est arrêtée pendant le calcul."
     resultat = jobs.update_many(
-        {"etat": EN_COURS},
+        filtre,
         {"$set": {
             "etat": INTERROMPU,
-            "message": "Le worker s'est arrêté pendant le traitement.",
+            "message": message,
             "termine_le": maintenant_,
             "maj_le": maintenant_,
         }},

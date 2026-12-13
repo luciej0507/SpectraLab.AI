@@ -30,7 +30,7 @@ services:
       - mongo_data:/data/db
     # Test régulier pour savoir si Mongo est vraiment prêt à répondre.
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      test: [ "CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -41,8 +41,11 @@ services:
     build: ./docker/mlflow
     container_name: spectralab_mlflow
     restart: unless-stopped
+    # MLflow n'a pas de mot de passe : le port est ouvert seulement sur le
+    # serveur lui-même (127.0.0.1), pas sur le réseau. Depuis son ordinateur,
+    # on y accède avec une redirection de port (voir le README).
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     # La base MLflow et les artefacts sont dans le dossier "entrainements"
     # du projet (même chemin que sur le serveur, donc anciens runs conservés).
     volumes:
@@ -57,13 +60,9 @@ services:
       # Sans cela, l'interface affiche "Request error INTERNAL_ERROR".
       MLFLOW_SERVER_CORS_ALLOWED_ORIGINS: "${MLFLOW_URL_PUBLIQUE:-http://localhost:5000},http://localhost:5000,http://mlflow:5000"
     command: >
-      mlflow server
-      --host 0.0.0.0
-      --port 5000
-      --backend-store-uri sqlite:///${DONNEES_APP_PATH}/entrainements/mlflow.db
-      --artifacts-destination ${DONNEES_APP_PATH}/entrainements/mlartifacts
+      mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///${DONNEES_APP_PATH}/entrainements/mlflow.db --artifacts-destination ${DONNEES_APP_PATH}/entrainements/mlartifacts
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')" ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -89,6 +88,8 @@ services:
       # MLflow est un container à part : l'application ne le démarre pas
       MLFLOW_DEMARRAGE_AUTO: "0"
       MLFLOW_URL_INTERNE: http://mlflow:5000
+      # Adresse de l'API d'inférence dans le réseau Docker
+      API_URL: http://api:8000
       # Dossier qui contient entrainements/ et suivi_patching/
       DOSSIER_DONNEES_APP: ${DONNEES_APP_PATH}
     # Les dossiers sont montés au MÊME chemin que sur le serveur : les jobs
@@ -107,6 +108,9 @@ services:
     build:
       context: .
       target: ml
+    # Même nom d'image que l'API : Docker ne garde qu'une seule copie de la
+    # grosse image "ml" (torch, anomalib...), partagée par les deux services.
+    image: spectralab_ml
     container_name: spectralab_worker
     restart: unless-stopped
     env_file:
@@ -132,7 +136,7 @@ services:
           devices:
             - driver: nvidia
               count: all
-              capabilities: [gpu]
+              capabilities: [ gpu ]
     # Mémoire partagée : 64 Mo par défaut dans Docker, trop peu pour les
     # DataLoader de PyTorch (erreur "bus error"). On l'augmente.
     shm_size: "8gb"
@@ -140,6 +144,62 @@ services:
     init: true
     # Temps laissé au worker pour s'arrêter proprement (docker stop)
     stop_grace_period: 30s
+    depends_on:
+      mongo:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+
+  # --- API d'inférence (FastAPI) -----------------------------------------
+  # Charge un modèle MLflow et calcule le score d'anomalie d'un patch.
+  # Même image "ml" que le worker (elle contient torch et anomalib).
+  # L'API n'utilise aucun GPU : elle calcule sur le processeur, et les GPU
+  # restent libres pour le worker (entraînement). Elle lance elle-même les
+  # calculs du seuil (CSV val) et du test (CSV test), et note leur état dans MongoDB.
+  api:
+    build:
+      context: .
+      target: ml
+    # Même nom d'image que le worker (voir plus haut) : une seule copie
+    image: spectralab_ml
+    container_name: spectralab_api
+    restart: unless-stopped
+    # Port ouvert seulement sur le serveur lui-même, pour tester /docs.
+    # Streamlit appelle l'API par le réseau Docker : http://api:8000
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      MLFLOW_DEMARRAGE_AUTO: "0"
+      MLFLOW_URL_INTERNE: http://mlflow:5000
+      GIT_PYTHON_REFRESH: quiet
+      DOSSIER_DONNEES_APP: ${DONNEES_APP_PATH}
+      # Aucun GPU visible pour torch, même si le serveur en propose par défaut
+      CUDA_VISIBLE_DEVICES: ""
+      # Processus qui lisent les patches, et threads de calcul de torch
+      # pendant le seuil et le test (limitent l'usage du processeur)
+      EVALUATION_NB_WORKERS: ${EVALUATION_NB_WORKERS:-4}
+      EVALUATION_NB_THREADS: ${EVALUATION_NB_THREADS:-4}
+    # Les datasets sont seulement lus par l'API : montage en lecture seule.
+    # Le dossier entrainements est en écriture : l'API y écrit le suivi de
+    # chaque calcul (status.json, journal), que Streamlit lit.
+    volumes:
+      - ${DATASETS_PATH}:${DATASETS_PATH}:ro
+      - ${DONNEES_APP_PATH}/entrainements:${DONNEES_APP_PATH}/entrainements
+    # Mémoire partagée : 64 Mo par défaut dans Docker, trop peu pour les
+    # DataLoader de PyTorch (erreur "bus error"), comme pour le worker
+    shm_size: "8gb"
+    init: true
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000
+    # Test régulier : l'API répond-elle sur /health ?
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')" ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
     depends_on:
       mongo:
         condition: service_healthy

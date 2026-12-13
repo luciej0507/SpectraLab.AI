@@ -4,8 +4,7 @@ data_utils.py
 Patching des cubes HSI (et des photos RGB associées) d'un dataset.
 
 Ce script s'exécute sur le serveur, avec des chemins locaux. L'application
-Streamlit le lance par SSH (voir modules/serveur.py) et suit son avancement
-grâce à un petit fichier JSON.
+Streamlit suit son avancement grâce à un petit fichier JSON.
 
 Les patches sont rangés dans le dataset lui-même :
 
@@ -22,7 +21,8 @@ Un split est considéré comme patché pour un format quand le CSV à 100 %
 existe dans csv_for_dataloader/{split}/{format}/ : c'est le dernier fichier
 écrit (voir generer_csv_dataloader). Il n'y a pas de fiche de préparation.
 
-Les formats de patches viennent d'un catalogue (fichier config.yaml). Le
+Les formats de patches viennent d'un catalogue (fichier config.yaml), ou sont
+saisis par l'utilisateur (leurs valeurs sont alors lues dans leur nom). Le
 lancement choisit quels formats patcher : plusieurs formats peuvent être
 patchés en un seul lancement, et chaque cube n'est alors lu qu'une fois.
 Un split déjà patché pour un format est ignoré (il n'est pas refait).
@@ -151,18 +151,45 @@ def charger_catalogue(chemin_config):
     return catalogue
 
 
+def lire_format_personnalise(nom):
+    """
+    Lit les paramètres d'un format saisi par l'utilisateur dans son nom.
+
+    Exemple : w1_h50_sl1_sc40 donne n_lines=1, patch_size=50, stride_lines=1
+    et stride_cols=40.
+    Lève ValueError si le nom n'a pas cette forme ou si une valeur vaut 0.
+    """
+    if not MOTIF_FORMAT.match(nom):
+        raise ValueError(f"Format inconnu : {nom} (attendu par exemple w1_h50_sl1_sc40)")
+
+    # Les 4 nombres du nom, dans l'ordre w, h, sl, sc
+    n_lines, patch_size, stride_lines, stride_cols = [int(n) for n in re.findall(r"\d+", nom)]
+    if min(n_lines, patch_size, stride_lines, stride_cols) < 1:
+        raise ValueError(f"Format invalide : {nom} (les valeurs doivent être d'au moins 1)")
+
+    return {
+        "n_lines": n_lines,
+        "patch_size": patch_size,
+        "stride_lines": stride_lines,
+        "stride_cols": stride_cols,
+        "full_width": False,
+    }
+
+
 def choisir_formats(catalogue, noms, largeur_complete):
     """
     Renvoie les paramètres des formats choisis, dans l'ordre demandé.
 
     Avec `largeur_complete`, tous les formats choisis passent en largeur
-    complète. Lève ValueError si un nom n'est pas dans le catalogue.
+    complète. Un nom absent du catalogue est un format personnalisé : ses
+    paramètres sont lus dans le nom. Lève ValueError si le nom est incorrect.
     """
     formats = []
     for nom in noms:
-        if nom not in catalogue:
-            raise ValueError(f"Format inconnu : {nom} (absent du catalogue)")
-        parametres = dict(catalogue[nom])
+        if nom in catalogue:
+            parametres = dict(catalogue[nom])
+        else:
+            parametres = lire_format_personnalise(nom)
         if largeur_complete:
             parametres["full_width"] = True
         formats.append(parametres)
@@ -701,7 +728,8 @@ def lire_arguments():
     parseur.add_argument("--splits", nargs="+", default=SPLITS, help="Splits à patcher (train test val)")
     parseur.add_argument(
         "--formats", nargs="+",
-        help="Noms des formats à patcher, ex : w100_h100_sl50_sc50 (par défaut : tout le catalogue)",
+        help="Noms des formats à patcher (catalogue ou personnalisés), ex : w100_h100_sl50_sc50 "
+             "(par défaut : tout le catalogue)",
     )
     parseur.add_argument(
         "--full-width", action="store_true",

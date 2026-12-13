@@ -22,7 +22,7 @@ class HSIDataModule(AnomalibDataModule):
             num_workers=num_workers,
             # image_size=(300, 100),    # pas accepter dans cette version d'Anomalib
         )
-        
+
         # Stockage des paramètres pour les utiliser dans setup() et les dataloaders
         self.train_csv   = train_csv
         self.test_csv    = test_csv
@@ -46,15 +46,15 @@ class HSIDataModule(AnomalibDataModule):
 
             # Dataset de validation : patches normaux (labels 0)
             self.val_data  = HSIDataset(csv_file=self.val_csv)
-            
+
             # pour analyser la distribution des données
             self.test_data  = HSIDataset(csv_file=self.test_csv)
 
         if stage in ("test", None):
             # Dataset de test : patches normaux + anomalies (labels 0 et 1)
             self.test_data  = HSIDataset(csv_file=self.test_csv)
-        
-        
+
+
     def _make_dataloader(self, dataset, shuffle=False):
         """Factorisation : évite de répéter les mêmes paramètres plusieurs fois."""
         return DataLoader(
@@ -64,7 +64,11 @@ class HSIDataModule(AnomalibDataModule):
             num_workers = self.num_workers,
             pin_memory  = torch.cuda.is_available(),
             collate_fn  = ImageBatch.collate,
-        ) 
+            # Les processus de chargement restent en vie entre deux epochs au
+            # lieu d'être recréés à chaque fois (et gardent leurs fichiers
+            # ouverts). Cette option est interdite quand num_workers vaut 0.
+            persistent_workers = self.num_workers > 0,
+        )
 
     def train_dataloader(self):
         return self._make_dataloader(self.train_data, shuffle=True)
@@ -74,4 +78,3 @@ class HSIDataModule(AnomalibDataModule):
 
     def test_dataloader(self):
         return self._make_dataloader(self.test_data)
-

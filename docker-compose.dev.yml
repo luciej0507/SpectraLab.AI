@@ -31,3 +31,10 @@ services:
     # après une modification, lancer "docker compose restart worker".
     volumes:
       - .:/app
+
+  api:
+    # L'API lit le code une seule fois au démarrage : après une modification,
+    # lancer "docker compose restart api". Pas de rechargement automatique : il
+    # couperait la surveillance d'un calcul en cours.
+    volumes:
+      - .:/app

@@ -1,4 +1,6 @@
 -r requirements.txt
+-r requirements-api.txt
 pytest                  # tests unitaires
 pytest-cov              # couverture de code
 mongomock               # mock pour MongoDB
+httpx                   # nécessaire au TestClient de FastAPI (tests de l'API)

@@ -83,17 +83,15 @@ def preparer_csv(chemin, labels, racine_patches, sortie: Path) -> Path:
     return sortie
 
 
-# Callback personnalisé : affiche la loss à la fin de chaque epoch, met à jour
-# le fichier de statut lu par Streamlit et loggue le meilleur modèle dans MLflow
+# Callback personnalisé : affiche la loss à la fin de chaque epoch et met à jour
+# le fichier de statut lu par Streamlit.
+# Le modèle n'est plus enregistré dans MLflow ici : c'était long (environ 50 s
+# par epoch) et cela créait une version du modèle à chaque epoch. L'enregistrement
+# se fait maintenant une seule fois, à la fin de l'entraînement (voir main).
 class EpochLogger(Callback):
-    def __init__(self, status_file: Path, max_epochs: int, checkpoint_callback: ModelCheckpoint,
-                 mlflow_logger: MLFlowLogger, registered_model_name: str):
+    def __init__(self, status_file: Path, max_epochs: int):
         self.status_file = status_file
         self.max_epochs = max_epochs
-        self.checkpoint_callback = checkpoint_callback
-        self.mlflow_logger = mlflow_logger
-        self.registered_model_name = registered_model_name
-        self.best_score_logged = None  # dernier score déjà loggé dans MLflow
 
     def on_train_start(self, trainer, pl_module):
         write_status(self.status_file, state="running", epoch=0,
@@ -113,27 +111,6 @@ class EpochLogger(Callback):
 
         write_status(self.status_file, state="running", epoch=epoch,
                      total_epochs=total, loss=loss_value)
-
-        # Log dans MLflow uniquement si le score s'est amélioré
-        current_best = self.checkpoint_callback.best_model_score
-        if current_best is not None:
-            current_best = float(current_best)
-            if self.best_score_logged is None or current_best < self.best_score_logged:
-                self.best_score_logged = current_best
-                try:
-                    mlflow.pytorch.log_model(
-                        pytorch_model=pl_module,
-                        artifact_path="model",
-                        registered_model_name=self.registered_model_name,
-                        serialization_format="pickle",
-                        # Ne pas attendre 300 s la confirmation d'enregistrement
-                        # dans le registry : cela retardait la fin du process
-                        # (et donc la libération du GPU).
-                        await_registration_for=10,
-                    )
-                    ecrire_journal(f"[INFO] Nouveau meilleur modèle loggé dans MLflow (loss={current_best:.4f})")
-                except Exception as e:
-                    ecrire_journal(f"[WARN] Échec du log du meilleur modèle : {e}")
 
 
 def main():
@@ -225,11 +202,13 @@ def main():
         model.evaluator = Evaluator(val_metrics=[], test_metrics=[])
 
         # --- Sauvegarde du meilleur modèle ---
+        # save_last=False : on n'écrit plus un second checkpoint (le dernier) à
+        # chaque epoch, seul le meilleur est gardé.
         checkpoint_callback = ModelCheckpoint(
             monitor="train_loss_epoch",
             mode="min",
             save_top_k=1,
-            save_last=True,
+            save_last=False,
             filename="best_model_fastflow-{epoch:03d}",
         )
 
@@ -242,8 +221,7 @@ def main():
             logger=[CSVLogger(save_dir=save_dir, name="csv_logs"), mlflow_logger],
             callbacks=[
                 checkpoint_callback,
-                EpochLogger(status_file, generaux["epochs"], checkpoint_callback,
-                            mlflow_logger, registered_model_name=MLFLOW_NOM_MODELE_REGISTRY),
+                EpochLogger(status_file, generaux["epochs"]),
             ],
             limit_val_batches=1.0 if generaux["validation"] else 0,
             enable_progress_bar=False,  # garde le journal lisible dans Streamlit
@@ -271,6 +249,26 @@ def main():
         if best_ckpt:
             mlflow_logger.experiment.log_artifact(mlflow_logger.run_id, best_ckpt)
             ecrire_journal(f"[INFO] Checkpoint loggé dans MLflow : {best_ckpt}")
+
+            # --- Enregistrement du modèle dans MLflow (une seule fois) ---
+            # Le modèle en mémoire est celui de la dernière epoch. On recharge
+            # les poids du meilleur checkpoint pour enregistrer le vrai meilleur.
+            ecrire_journal("[INFO] Enregistrement du meilleur modèle dans MLflow...")
+            model.cpu()
+            checkpoint = torch.load(best_ckpt, map_location="cpu", weights_only=False)
+            model.load_state_dict(checkpoint["state_dict"])
+            mlflow.pytorch.log_model(
+                pytorch_model=model,
+                artifact_path="model",
+                registered_model_name=MLFLOW_NOM_MODELE_REGISTRY,
+                serialization_format="pickle",
+                # Ne pas attendre 300 s la confirmation d'enregistrement
+                # dans le registry : cela retardait la fin du process
+                # (et donc la libération du GPU).
+                await_registration_for=10,
+            )
+            meilleur_score = float(checkpoint_callback.best_model_score)
+            ecrire_journal(f"[INFO] Meilleur modèle loggé dans MLflow (loss={meilleur_score:.4f})")
 
         mlflow_logger.finalize("success")
         write_status(status_file, state="done", epoch=generaux["epochs"],

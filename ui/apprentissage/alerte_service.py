@@ -49,6 +49,12 @@ MESSAGES = {
         "Le service de calcul est arrêté : l'état des GPU est inconnu et "
         "l'entraînement ne peut pas être lancé pour le moment. " + CONSEIL,
     ),
+    # Avant de lancer un calcul d'évaluation : sans le service, pas de GPU connus
+    "lancement_evaluation": (
+        "error",
+        "Le service de calcul est arrêté : l'état des GPU est inconnu et "
+        "le calcul ne peut pas être lancé pour le moment. " + CONSEIL,
+    ),
 }
 
 

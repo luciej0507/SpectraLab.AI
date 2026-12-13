@@ -411,3 +411,32 @@ def test_noter_arret_entrainement_met_status_a_stopped(tmp_path):
 def test_noter_arret_entrainement_sans_dossier_ne_fait_rien():
     """Un job sans dossier de run (lancement raté) ne provoque pas d'erreur."""
     worker.noter_arret_entrainement({})
+
+# ---------------------------------------------------------------------------
+# Environnement des scripts et jobs d'évaluation
+# ---------------------------------------------------------------------------
+
+def test_environnement_pour_gpu_ne_montre_qu_un_gpu():
+    """Le script ne voit que le GPU choisi, numéroté comme dans nvidia-smi."""
+    environnement = worker.environnement_pour_gpu(3)
+
+    assert environnement["CUDA_VISIBLE_DEVICES"] == "3"
+    assert environnement["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
+    # La racine du projet est dans PYTHONPATH : le script peut importer "modules..."
+    assert str(worker.RACINE_PROJET) in environnement["PYTHONPATH"].split(os.pathsep)
+
+
+def test_un_ancien_job_d_evaluation_en_attente_n_est_plus_execute(jobs):
+    """
+    L'évaluation est faite par l'API : le worker ne la connaît plus. Un ancien
+    job resté dans la file passe en erreur avec un message clair, sans bloquer la file.
+    """
+    job_id = file_jobs.creer_job(
+        jobs, file_jobs.TYPE_EVALUATION, {"run_id": "run1", "etape": "seuil"}, cle="run1/seuil", gpu=0
+    )
+
+    assert worker.traiter_un_job(jobs) is True
+
+    job = file_jobs.lire_job(jobs, job_id)
+    assert job["etat"] == file_jobs.ERREUR
+    assert "inconnu" in job["message"]

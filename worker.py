@@ -2,7 +2,8 @@
 worker.py
 
 Le "worker" exécute les traitements lourds (patching et entraînement) à la
-place de l'application Streamlit.
+place de l'application Streamlit. (Le seuil, le test et l'analyse d'un cube sont
+faits par l'API, sur le processeur : voir api/calculs.py.)
 
 Comment ça marche :
   1. L'application dépose une demande (un "job") dans la collection MongoDB
@@ -13,9 +14,8 @@ Comment ça marche :
      du script, et une éventuelle demande d'arrêt de l'utilisateur.
   4. À la fin, le worker note l'état final du job dans MongoDB.
 
-Les scripts eux-mêmes (data_utils.py et fastflow_mlflow.py) ne changent pas :
-ils continuent d'écrire leur avancement dans des fichiers JSON, que
-l'application lit comme avant.
+Les scripts eux-mêmes (data_utils.py et fastflow_mlflow.py) écrivent leur
+avancement dans des fichiers JSON, que l'application lit.
 
 Lancement (depuis la racine du projet, avec le même environnement Python
 que celui de l'application, plus les bibliothèques d'apprentissage) :
@@ -245,6 +245,30 @@ def noter_annulation_patching(job: dict):
 # Préparation de l'entraînement
 # ---------------------------------------------------------------------------
 
+def environnement_pour_gpu(gpu) -> dict:
+    """
+    Renvoie l'environnement d'un script qui ne doit voir qu'un seul GPU
+    (entraînement ou évaluation).
+
+    Le script ne voit que le GPU choisi (CUDA_VISIBLE_DEVICES).
+    CUDA_DEVICE_ORDER=PCI_BUS_ID donne aux GPU la même numérotation que
+    nvidia-smi : sans cela, le "GPU 1" choisi dans l'interface pourrait
+    être un autre GPU que celui affiché dans le tableau, si les GPU du
+    serveur ne sont pas tous identiques.
+    PYTHONPATH contient la racine du projet : le script peut ainsi importer
+    "modules.apprentissage..." comme le fait l'application.
+    """
+    return {
+        **os.environ,
+        "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+        "CUDA_VISIBLE_DEVICES": str(gpu),
+        "PYTORCH_ALLOC_CONF": "expandable_segments:True",
+        "PYTHONPATH": os.pathsep.join(
+            [str(RACINE_PROJET), os.environ.get("PYTHONPATH", "")]
+        ).rstrip(os.pathsep),
+    }
+
+
 def lancer_entrainement_job(job: dict):
     """
     Lance le script d'entraînement pour ce job.
@@ -294,27 +318,12 @@ def lancer_entrainement_job(job: dict):
     ecrire_json(dossier / "config.json", contenu)
     ecrire_json(dossier / "status.json", {"state": "starting"})
 
-    # Le script ne voit que le GPU choisi (CUDA_VISIBLE_DEVICES).
-    # CUDA_DEVICE_ORDER=PCI_BUS_ID donne aux GPU la même numérotation que
-    # nvidia-smi : sans cela, le "GPU 1" choisi dans l'interface pourrait
-    # être un autre GPU que celui affiché dans le tableau, si les GPU du
-    # serveur ne sont pas tous identiques.
-    # PYTHONPATH contient la racine du projet : le script peut ainsi importer
-    # "modules.apprentissage..." comme le fait l'application.
-    environnement = {
-        **os.environ,
-        "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
-        "CUDA_VISIBLE_DEVICES": str(gpu),
-        "PYTORCH_ALLOC_CONF": "expandable_segments:True",
-        "PYTHONPATH": os.pathsep.join(
-            [str(RACINE_PROJET), os.environ.get("PYTHONPATH", "")]
-        ).rstrip(os.pathsep),
-    }
+    # Le script ne voit que le GPU choisi
     fichier_journal = dossier / "train.log"
     processus = lancer_processus(
         [sys.executable, str(SCRIPT_ENTRAINEMENT), "--dossier", str(dossier)],
         fichier_journal,
-        environnement,
+        environnement_pour_gpu(gpu),
     )
     return processus, {"dossier": str(dossier), "journal": str(fichier_journal)}
 
@@ -467,7 +476,7 @@ def main():
     collection = get_jobs_collection()
 
     # Les jobs restés "en cours" appartiennent à un ancien worker arrêté
-    nombre = marquer_interrompus(collection)
+    nombre = marquer_interrompus(collection)  # sans toucher aux calculs de l'API
     if nombre:
         print(f"[worker] {nombre} job(s) marqué(s) comme interrompu(s).", flush=True)
 

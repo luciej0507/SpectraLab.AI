@@ -1,0 +1,1 @@
+"""Inférence d'un modèle entrainé sur un cube hyperspectral entier."""

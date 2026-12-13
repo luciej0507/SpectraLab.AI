@@ -73,6 +73,39 @@ def test_dernier_job_renvoie_le_plus_recent_de_la_cible(jobs):
     assert file_jobs.dernier_job(jobs, file_jobs.TYPE_ENTRAINEMENT) is None
 
 
+def test_dernier_job_peut_se_limiter_a_certains_etats(jobs):
+    """Avec "etats", dernier_job renvoie le dernier job réussi, pas le dernier job tout court."""
+    reussi = nouveau_job(jobs, file_jobs.TYPE_EVALUATION, cle="run1/seuil")
+    file_jobs.terminer_job(jobs, reussi, file_jobs.TERMINE)
+    rate = nouveau_job(jobs, file_jobs.TYPE_EVALUATION, cle="run1/seuil")
+    file_jobs.terminer_job(jobs, rate, file_jobs.ERREUR)
+
+    dernier = file_jobs.dernier_job(jobs, file_jobs.TYPE_EVALUATION, "run1/seuil")
+    assert dernier["_id"] == rate
+
+    dernier_reussi = file_jobs.dernier_job(
+        jobs, file_jobs.TYPE_EVALUATION, "run1/seuil", etats=(file_jobs.TERMINE,)
+    )
+    assert dernier_reussi["_id"] == reussi
+
+    assert file_jobs.dernier_job(
+        jobs, file_jobs.TYPE_EVALUATION, "run1/seuil", etats=(file_jobs.ANNULE,)
+    ) is None
+
+
+def test_un_job_d_evaluation_peut_etre_cree(jobs):
+    """Le type "evaluation" est accepté, avec une clé et un GPU."""
+    job_id = file_jobs.creer_job(
+        jobs, file_jobs.TYPE_EVALUATION,
+        {"run_id": "run1", "etape": "seuil"}, gpu=1, cle="run1/seuil",
+    )
+
+    job = file_jobs.lire_job(jobs, job_id)
+    assert job["type"] == "evaluation"
+    assert job["cle"] == "run1/seuil"
+    assert job["etat"] == file_jobs.EN_ATTENTE
+
+
 def test_masquer_job_cache_un_job_fini(jobs):
     """Un job fini masqué n'est plus renvoyé par dernier_job_visible."""
     job_id = nouveau_job(jobs, cle="/data/avoine")
@@ -307,3 +340,32 @@ def test_marquer_interrompus_ne_touche_que_les_jobs_en_cours(jobs):
     assert jobs.find_one({"_id": en_cours})["termine_le"] is not None
     assert jobs.find_one({"_id": en_attente})["etat"] == file_jobs.EN_ATTENTE
     assert jobs.find_one({"_id": fini})["etat"] == file_jobs.TERMINE
+
+
+def test_creer_job_demarre_est_deja_en_cours(jobs):
+    """Un job créé avec demarre=True n'attend pas dans la file (cas de l'API)."""
+    job_id = file_jobs.creer_job(
+        jobs, file_jobs.TYPE_EVALUATION, {}, executeur=file_jobs.EXECUTEUR_API, demarre=True
+    )
+    job = jobs.find_one({"_id": job_id})
+    assert job["etat"] == file_jobs.EN_COURS
+    assert job["demarre_le"] is not None
+    # Le worker ne peut donc pas le prendre
+    assert file_jobs.reserver_prochain_job(jobs) is None
+
+
+def test_le_worker_ne_marque_pas_les_calculs_de_l_api(jobs):
+    """Au démarrage du worker, un calcul "en cours" de l'API n'est pas touché (et inversement)."""
+    de_l_api = file_jobs.creer_job(
+        jobs, file_jobs.TYPE_EVALUATION, {}, executeur=file_jobs.EXECUTEUR_API, demarre=True
+    )
+    du_worker = nouveau_job(jobs)
+    file_jobs.reserver_prochain_job(jobs)
+
+    assert file_jobs.marquer_interrompus(jobs) == 1
+    assert jobs.find_one({"_id": de_l_api})["etat"] == file_jobs.EN_COURS
+    assert jobs.find_one({"_id": du_worker})["etat"] == file_jobs.INTERROMPU
+
+    assert file_jobs.marquer_interrompus(jobs, executeur=file_jobs.EXECUTEUR_API) == 1
+    assert jobs.find_one({"_id": de_l_api})["etat"] == file_jobs.INTERROMPU
+

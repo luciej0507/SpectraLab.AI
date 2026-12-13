@@ -24,6 +24,7 @@ SECTIONS_UTILISATEUR = [
     ("pages/4a_acquisition.py", "Acquisition", ":material/photo_camera:"),
     ("pages/4b_gestion_bdd.py", "Gestion des BDD", ":material/database:"),
     ("pages/4c_apprentissage.py", "Apprentissage", ":material/model_training:"),
+    ("pages/4d_inference.py", "Inférence", ":material/query_stats:"),
 ]
 
 # Sections du menu administrateur, même format.

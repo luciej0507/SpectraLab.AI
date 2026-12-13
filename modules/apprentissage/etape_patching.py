@@ -17,9 +17,11 @@ from pathlib import Path
 
 import yaml
 
+from modules.apprentissage.etape_dataset import verifier_acces_dataset
 from modules.config import DOSSIER_DONNEES_APP, RACINE_PROJET
 from modules import etat_gpus
 from modules.datasets.stats import SPLITS, lire_dimensions, lister_cubes
+from modules.db_mongo import get_users_collection
 from modules.jobs import (
     EN_ATTENTE,
     EN_COURS,
@@ -205,6 +207,47 @@ def charger_formats() -> dict:
     return formats
 
 
+def libelle_format(n_lines, patch_size, stride_lines, stride_cols) -> str:
+    """Renvoie le texte affiché pour un format, par exemple "w1 h50 sl1 sc40"."""
+    return f"w{n_lines} h{patch_size} sl{stride_lines} sc{stride_cols}"
+
+
+def verifier_format_personnalise(dimensions_dataset: dict, parametres: dict):
+    """
+    Vérifie le format saisi par l'utilisateur.
+
+    `parametres` : dictionnaire renvoyé par construire_parametres (en largeur
+    complète, patch_size et stride_cols valent None et ne sont pas vérifiés).
+
+    Renvoie un couple (erreur, avertissement) de textes à afficher, ou None :
+      - erreur : le patch est plus grand que le plus petit cube, il ne faut
+        pas lancer le patching ;
+      - avertissement : un pas est plus grand que le patch, des zones des
+        cubes seront ignorées.
+    """
+    n_lines = parametres["n_lines"]
+    patch_size = parametres["patch_size"]
+
+    # Dimensions lisibles de tous les cubes, tous splits confondus
+    cubes = [
+        dims for split in dimensions_dataset.values()
+        for dims in split.values() if dims is not None
+    ]
+    if cubes:
+        lignes = min(dims["lignes"] for dims in cubes)
+        colonnes = min(dims["colonnes"] for dims in cubes)
+        if n_lines > lignes:
+            return f"n_lines ({n_lines}) dépasse le nombre de lignes d'un cube ({lignes}).", None
+        if patch_size is not None and patch_size > colonnes:
+            return f"patch_size ({patch_size}) dépasse le nombre de colonnes d'un cube ({colonnes}).", None
+
+    saute_des_lignes = parametres["stride_lines"] > n_lines
+    saute_des_colonnes = patch_size is not None and parametres["stride_cols"] > patch_size
+    if saute_des_lignes or saute_des_colonnes:
+        return None, "Un pas est plus grand que le patch : des zones des cubes seront ignorées."
+    return None, None
+
+
 def formats_choisis(catalogue: dict, libelles: list, full_width: bool, largeur=None) -> list:
     """
     Prépare les formats cochés par l'utilisateur.
@@ -217,20 +260,25 @@ def formats_choisis(catalogue: dict, libelles: list, full_width: bool, largeur=N
       - "parametres" : paramètres du format (voir construire_parametres)
 
     La largeur complète est choisie une seule fois et s'applique à tous les formats.
+    Deux formats qui donnent le même dossier ne sont gardés qu'une fois (sinon
+    les patches seraient écrits en double dans les CSV).
     """
     choisis = []
     for libelle in libelles:
         fmt = catalogue[libelle]
         n_lines, patch_size = fmt["n_lines"], fmt["patch_size"]
         stride_lines, stride_cols = fmt["stride_lines"], fmt["stride_cols"]
+        dossier = nom_dossier_format(
+            n_lines, patch_size, stride_lines, stride_cols, full_width, largeur
+        )
+        if any(choisi["nom_dossier"] == dossier for choisi in choisis):
+            continue
         choisis.append({
             "libelle": libelle,
             "nom_catalogue": nom_dossier_format(
                 n_lines, patch_size, stride_lines, stride_cols, False
             ),
-            "nom_dossier": nom_dossier_format(
-                n_lines, patch_size, stride_lines, stride_cols, full_width, largeur
-            ),
+            "nom_dossier": dossier,
             "parametres": construire_parametres(
                 n_lines, patch_size, stride_lines, stride_cols, full_width
             ),
@@ -374,7 +422,7 @@ def apercu_patching(dimensions_dataset: dict, versions: list, formats: list, spl
 
 # Script de patching et interpréteur Python qui le lance (utilisés par le
 # worker). L'interpréteur doit disposer de torch, spectral, pandas, etc.
-SCRIPT_PATCHING = RACINE_PROJET / "scripts_serveur" / "data_utils.py"
+SCRIPT_PATCHING = RACINE_PROJET / "modules" / "apprentissage" / "patching" / "data_utils.py"
 PYTHON_PATCHING = sys.executable
 
 # Dossier où sont écrits le fichier de suivi et le journal de chaque patching
@@ -508,9 +556,14 @@ def lancer_patching(chemin_dataset, splits: list, noms_formats: list, full_width
     L'application ne lance pas le script : c'est le worker qui le fait, dès
     qu'il est disponible. Le patching continue donc si la page est fermée.
 
-    Lève RuntimeError si un patching est déjà en attente ou en cours pour
-    ce dataset.
+    `utilisateur` : nom de la personne qui lance. Sans nom, le lancement est
+    refusé.
+
+    Lève PermissionError si elle n'a pas le droit d'utiliser le dataset, et
+    RuntimeError si un patching est déjà en attente ou en cours pour ce dataset.
     """
+    verifier_acces_dataset(get_users_collection(), utilisateur, chemin_dataset)
+
     jobs = get_jobs_collection()
     cle = str(chemin_dataset)
 

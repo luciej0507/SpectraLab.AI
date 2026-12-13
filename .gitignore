@@ -37,3 +37,7 @@ entrainements/
 # avec les modèles et checkpoints, qui peuvent peser plusieurs centaines de Mo), 
 # les journaux, run_en_cours.json et un dossier par run. 
 # Ils sont propres à chaque machine et ne doivent pas être partagés par git.
+
+# copie scripts Anime pour l'inférence
+inference_amine.ipynb
+inference_1cube.py

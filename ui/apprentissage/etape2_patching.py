@@ -13,12 +13,14 @@ from modules.apprentissage.etape_patching import (
     apercu_patching,
     charger_formats,
     chemin_journal,
+    construire_parametres,
     effacer_suivi,
     etat_job,
     formats_a_patcher,
     formats_choisis,
     lancer_patching,
     largeur_commune,
+    libelle_format,
     libelles_versions,
     lignes_versions,
     options_split_source,
@@ -26,6 +28,7 @@ from modules.apprentissage.etape_patching import (
     splits_deja_patches,
     splits_restants_formats,
     trouver_version,
+    verifier_format_personnalise,
     version_utilisable,
     worker_actif,
 )
@@ -112,8 +115,8 @@ def section_versions_existantes(versions):
     else:
         # Au moins un format est utilisable : l'utilisateur peut avancer
         st.info(
-            "Les formats de patches nécessaires sont déjà prêts. "
-            "Vous pouvez passer directement à l'étape suivante."
+            "Un format de patches est déjà prêt. "
+            "Vous pouvez passer directement à l'étape suivante ou réaliser un nouveau patching ci-dessous."
         )
 
     # Si aucun format n'est encore retenu, le premier utilisable sert de défaut.
@@ -125,11 +128,38 @@ def section_versions_existantes(versions):
         st.rerun()
 
 
+def saisir_format_personnalise(full_width):
+    """
+    Affiche les 4 champs d'un format personnalisé et renvoie leurs valeurs
+    (n_lines, patch_size, stride_lines, stride_cols).
+
+    En largeur complète, patch_size et stride_cols sont grisés : ils ne servent pas.
+    """
+    col1, col2, col3, col4 = st.columns(4)
+    n_lines = col1.number_input(
+        "n_lines (w)", min_value=1, value=1, step=1,
+        help="Nombre de lignes d'un patch",
+    )
+    patch_size = col2.number_input(
+        "patch_size (h)", min_value=1, value=100, step=1, disabled=full_width,
+        help="Taille d'un patch en colonnes",
+    )
+    stride_lines = col3.number_input(
+        "stride_lines (sl)", min_value=1, value=1, step=1,
+        help="Glissement vertical entre deux patches (en lignes)",
+    )
+    stride_cols = col4.number_input(
+        "stride_cols (sc)", min_value=1, value=100, step=1, disabled=full_width,
+        help="Glissement horizontal entre deux patches (en colonnes)",
+    )
+    return int(n_lines), int(patch_size), int(stride_lines), int(stride_cols)
+
+
 def section_nouveau_patching(chemin_dataset, versions, job_actif):
     """Permet de lancer un patching : formats, splits restants, aperçu, lancement.
 
-    Plusieurs formats peuvent être choisis : ils sont patchés en un seul
-    lancement. `job_actif` vaut True si un patching tourne déjà pour ce
+    Plusieurs formats peuvent être choisis (catalogue et un format
+    personnalisé) : ils sont patchés en un seul lancement. `job_actif` vaut True si un patching tourne déjà pour ce
     dataset : le bouton de lancement est alors désactivé.
     """
     # Repliée quand des versions existent déjà, dépliée sinon
@@ -144,18 +174,44 @@ def section_nouveau_patching(chemin_dataset, versions, job_actif):
         # Un ou plusieurs formats parmi ceux du catalogue
         libelles = st.multiselect("Formats des patches", list(catalogue))
         full_width = st.toggle("Largeur complète (full_width)", value=False)
+
+        # Format libre, en plus de ceux du catalogue
+        personnalise = None
+        if st.checkbox("Choisir un format de patch personnalisé"):
+            personnalise = saisir_format_personnalise(full_width)
+
         if full_width:
             st.caption(
                 "En largeur complète, h et sc sont remplacés par la largeur des cubes. "
                 "Seuls w et sl de chaque format choisi sont utilisés."
             )
-        if not libelles:
+        if not libelles and personnalise is None:
             st.info("Choisissez au moins un format de patches.")
             return
 
         # Dimensions de tous les cubes, lues une seule fois pour le dataset
         with st.spinner("Lecture des dimensions des cubes..."):
             dimensions = dimensions_du_dataset(chemin_dataset)
+
+        # Le format personnalisé est vérifié puis ajouté aux formats choisis
+        if personnalise is not None:
+            parametres = construire_parametres(*personnalise, full_width)
+            erreur, avertissement = verifier_format_personnalise(dimensions, parametres)
+            if erreur:
+                st.error(erreur)
+                return
+            if avertissement:
+                st.warning(avertissement)
+            libelle = libelle_format(*personnalise)
+            n_lines, patch_size, stride_lines, stride_cols = personnalise
+            catalogue[libelle] = {
+                "n_lines": n_lines,
+                "patch_size": patch_size,
+                "stride_lines": stride_lines,
+                "stride_cols": stride_cols,
+            }
+            if libelle not in libelles:
+                libelles = libelles + [libelle]
 
         # En largeur complète, le nom des dossiers contient la largeur des cubes
         largeur = None
@@ -323,7 +379,8 @@ def section_lancement(chemin_dataset, splits, formats, full_width, apercu, job_a
     """Lance le patching en arrière-plan : la page reste utilisable.
 
     `formats` : formats à patcher (voir formats_choisis). Le script reçoit
-    leurs noms dans le catalogue et retrouve les paramètres dans config.yaml.
+    leurs noms : il retrouve les paramètres dans config.yaml, ou les lit dans le
+    nom pour un format personnalisé.
     """
     if job_actif:
         st.info(

@@ -234,9 +234,14 @@ def carte_gpu_entrainement(index_gpu):
 
 
 @st.fragment(run_every=INTERVALLE_GPUS)
-def section_serveur():
+def section_serveur(situation="lancement_entrainement", action="l'entraînement"):
     """
     Bloc de l'étape 4 : état des GPU en temps réel et choix d'un GPU.
+
+    Il est aussi utilisé par la page Inférence. Deux paramètres adaptent
+    les messages : situation (clé du message d'alerte quand le service de
+    calcul est arrêté) et action (ce qui sera lancé, "l'entraînement" ou
+    "le calcul", pour compléter les avertissements).
 
     C'est un fragment : il se rafraîchit tout seul toutes les INTERVALLE_GPUS
     secondes, sans recharger la page. Le GPU choisi est stocké dans
@@ -248,7 +253,7 @@ def section_serveur():
 
     if not releve["worker_actif"]:
         st.session_state[CLE_GPU] = None
-        afficher_alerte_service_arrete("lancement_entrainement")
+        afficher_alerte_service_arrete(situation)
         return
 
     if not gpus:
@@ -280,7 +285,7 @@ def section_serveur():
     if utilisation >= SEUIL_CHARGE:
         st.warning(
             f"Le GPU {choisi} est déjà utilisé à {utilisation} % : "
-            "l'entraînement risque d'être lent ou de manquer de mémoire."
+            f"{action} risque d'être lent ou de manquer de mémoire."
         )
         
     # Avertissement si le GPU choisi est trop chaud
@@ -329,7 +334,14 @@ def section_relance():
     st.markdown("**Relancer un entraînement**")
 
     if config is None:
-        st.info("Validez d'abord une configuration à l'étape Paramétrage.")
+        st.info(
+            "Pour relancer un entraînement, choisissez un dataset "
+            "puis validez une configuration à l'étape Paramétrage."
+        )
+        # Ce bouton ramène à l'étape 1 (indice 0)
+        if st.button("Choisir un dataset"):
+            st.session_state[etat.ETAPE] = 0
+            st.rerun()
         return
 
     st.caption(
@@ -350,7 +362,7 @@ def boutons_arret():
         oui, non = st.columns(2)
         if oui.button("Oui, arrêter", type="primary", width="stretch"):
             with st.spinner("Arrêt en cours..."):
-                arreter_entrainement()
+                arreter_entrainement(st.session_state.get("username"))
             st.session_state[etat.CONFIRMER_ARRET] = False
             st.rerun()
         if non.button("Annuler", width="stretch"):
@@ -481,7 +493,7 @@ def suivi_entrainement(etait_actif):
     Affiche l'état de l'entraînement. Cette fonction est un fragment : tant que
     l'entraînement est actif, elle se relance toute seule sans recharger la page.
     """
-    run = lire_run_en_cours()
+    run = lire_run_en_cours(st.session_state.get("username"))
     if run is None:
         st.rerun()
 
@@ -542,7 +554,7 @@ def suivi_entrainement(etait_actif):
             if not run["arret_demande"]:
                 boutons_arret()
         elif st.button("Nouvel entraînement", width="stretch"):
-            oublier_run()
+            oublier_run(st.session_state.get("username"))
             st.rerun()
 
 
@@ -568,7 +580,7 @@ def etape_lancement():
     st.markdown(css_cartes_gpu(), unsafe_allow_html=True)
 
     # Un entraînement existe déjà (en cours ou terminé) : on affiche son suivi
-    run = lire_run_en_cours()
+    run = lire_run_en_cours(st.session_state.get("username"))
     if run is not None:
         section_suivi(run)
         return
