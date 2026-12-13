@@ -24,6 +24,7 @@ L'API est utilisée par la page Inférence de l'application : calcul du seuil, t
 Toutes ses routes, sauf `/health`, demandent un jeton (fabriqué par l'application, avec la clé `JWT_SECRET` du `.env`).
 Pour consulter la liste des routes depuis le serveur, ouvrir http://localhost:8000/docs.
 L'architecture, les routes et les règles d'accès sont décrites dans `docs/architecture_api.md`.
+La description OpenAPI de l'API est consultable dans `docs/openapi.json`.
 
 Les calculs se règlent avec `EVALUATION_NB_THREADS` et `EVALUATION_NB_WORKERS` dans le `.env`
 (après une modification : `docker compose up -d api`).

@@ -1,0 +1,596 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "API d'inférence HSI",
+        "description": "\nCette API expose un modèle de détection d'anomalies entraîné sur des images\nhyperspectrales (HSI) et suivi dans MLflow.\n\n**Authentification** : toutes les routes, sauf `/health`, demandent un jeton\nJWT dans l'en-tête `Authorization: Bearer <jeton>`. Le jeton contient le nom\nde l'utilisateur et expire au bout de 15 minutes. Chaque utilisateur ne peut\nutiliser que ses propres modèles, et seulement les datasets qui lui sont\nautorisés.\n\n**Erreurs** : 401 (jeton absent, invalide ou expiré), 403 (modèle d'un autre\nutilisateur, ou dataset non autorisé), 404 (modèle, dataset, cube ou fichier\nintrouvable), 409 (un calcul est déjà en cours), 422 (demande incorrecte).\nLes messages d'erreur ne donnent aucun détail interne.\n",
+        "contact": {
+            "name": "LabISEN, projet SpectraVision"
+        },
+        "version": "1.0.0"
+    },
+    "paths": {
+        "/health": {
+            "get": {
+                "tags": [
+                    "Santé"
+                ],
+                "summary": "Health",
+                "description": "Indique que l'API répond, et si un GPU est visible.",
+                "operationId": "health_health_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/evaluation/{run_id}": {
+            "get": {
+                "tags": [
+                    "Évaluation"
+                ],
+                "summary": "Lire Evaluation",
+                "description": "Renvoie le seuil et les métriques du test enregistrés dans MLflow pour ce\nmodèle.\n\n\"seuil\" et \"test\" valent null tant que le calcul correspondant n'a pas été fait.",
+                "operationId": "lire_evaluation_evaluation__run_id__get",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Run Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/evaluation/{run_id}/{etape}": {
+            "post": {
+                "tags": [
+                    "Évaluation"
+                ],
+                "summary": "Lancer Evaluation",
+                "description": "Lance le calcul du seuil (sur le CSV val) ou du test (sur le CSV test), sur\nle processeur. La réponse est immédiate : le calcul continue en arrière-plan\net son avancement est suivi dans l'application.\n\nUn seul calcul à la fois : 409 si un autre tourne déjà.",
+                "operationId": "lancer_evaluation_evaluation__run_id___etape__post",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Run Id"
+                        }
+                    },
+                    {
+                        "name": "etape",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "enum": [
+                                "seuil",
+                                "test"
+                            ],
+                            "type": "string",
+                            "title": "Etape"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "anyOf": [
+                                    {
+                                        "$ref": "#/components/schemas/DemandeEvaluation"
+                                    },
+                                    {
+                                        "type": "null"
+                                    }
+                                ],
+                                "title": "Demande"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/evaluation/{run_id}/{etape}/arreter": {
+            "post": {
+                "tags": [
+                    "Évaluation"
+                ],
+                "summary": "Arreter Evaluation",
+                "description": "Demande l'arrêt du calcul en cours (le script s'arrête dans les secondes qui suivent).",
+                "operationId": "arreter_evaluation_evaluation__run_id___etape__arreter_post",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Run Id"
+                        }
+                    },
+                    {
+                        "name": "etape",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "enum": [
+                                "seuil",
+                                "test"
+                            ],
+                            "type": "string",
+                            "title": "Etape"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/evaluation/{run_id}/figure/{etape}": {
+            "get": {
+                "tags": [
+                    "Évaluation"
+                ],
+                "summary": "Lire Figure",
+                "description": "Renvoie l'image PNG de la figure d'une étape : répartition des scores (seuil) ou courbes (test).",
+                "operationId": "lire_figure_evaluation__run_id__figure__etape__get",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Run Id"
+                        }
+                    },
+                    {
+                        "name": "etape",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "enum": [
+                                "seuil",
+                                "test"
+                            ],
+                            "type": "string",
+                            "title": "Etape"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/inference/cube/{run_id}/cubes": {
+            "get": {
+                "tags": [
+                    "Inférence"
+                ],
+                "summary": "Lister Cubes",
+                "description": "Renvoie les cubes de tous les datasets autorisés pour l'utilisateur, avec le\nrôle des cubes du dataset du modèle (entraînement, validation ou test).",
+                "operationId": "lister_cubes_inference_cube__run_id__cubes_get",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Run Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/inference/cube/{run_id}": {
+            "post": {
+                "tags": [
+                    "Inférence"
+                ],
+                "summary": "Lancer Inference Cube",
+                "description": "Lance l'analyse d'un cube entier avec ce modèle, sur le processeur. La\nréponse est immédiate : le calcul continue en arrière-plan et son\navancement est suivi dans l'application.\n\nLe cube peut venir de n'importe quel dataset autorisé pour l'utilisateur\n(pas seulement celui de l'entraînement). Un seul calcul à la fois : 409 si un autre\ntourne déjà (seuil, test ou autre cube).",
+                "operationId": "lancer_inference_cube_inference_cube__run_id__post",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Run Id"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DemandeCube"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/inference/cube/{run_id}/arreter": {
+            "post": {
+                "tags": [
+                    "Inférence"
+                ],
+                "summary": "Arreter Inference Cube",
+                "description": "Demande l'arrêt de l'analyse en cours (le script s'arrête dans les secondes qui suivent).",
+                "operationId": "arreter_inference_cube_inference_cube__run_id__arreter_post",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Run Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/inference/cube/{run_id}/carte": {
+            "get": {
+                "tags": [
+                    "Inférence"
+                ],
+                "summary": "Lire Carte Cube",
+                "description": "Renvoie l'image PNG de la carte du dernier cube analysé avec ce modèle.",
+                "operationId": "lire_carte_cube_inference_cube__run_id__carte_get",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Run Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "DemandeCube": {
+                "properties": {
+                    "dataset": {
+                        "type": "string",
+                        "maxLength": 300,
+                        "minLength": 1,
+                        "title": "Dataset",
+                        "description": "Dataset du cube, parmi ceux autorisés"
+                    },
+                    "split": {
+                        "type": "string",
+                        "enum": [
+                            "train",
+                            "val",
+                            "test"
+                        ],
+                        "title": "Split",
+                        "description": "train, val ou test",
+                        "default": "test"
+                    },
+                    "nom_cube": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1,
+                        "pattern": "^[\\w().\\- ]+$",
+                        "title": "Nom Cube",
+                        "description": "Nom du cube sans extension, par exemple UseCase_1_(Avoine1)_Anomaly_Easy_L9_8"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "dataset",
+                    "nom_cube"
+                ],
+                "title": "DemandeCube",
+                "description": "Le cube à analyser : son dataset (parmi ceux autorisés), son split et son nom."
+            },
+            "DemandeEvaluation": {
+                "properties": {
+                    "fraction_test": {
+                        "type": "integer",
+                        "maximum": 100.0,
+                        "minimum": 1.0,
+                        "title": "Fraction Test",
+                        "description": "Part du CSV test utilisée, en pourcentage (étape test seulement)",
+                        "default": 100
+                    }
+                },
+                "type": "object",
+                "title": "DemandeEvaluation",
+                "description": "Les informations facultatives d'un calcul."
+            },
+            "HTTPValidationError": {
+                "properties": {
+                    "detail": {
+                        "items": {
+                            "$ref": "#/components/schemas/ValidationError"
+                        },
+                        "type": "array",
+                        "title": "Detail"
+                    }
+                },
+                "type": "object",
+                "title": "HTTPValidationError"
+            },
+            "ValidationError": {
+                "properties": {
+                    "loc": {
+                        "items": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "integer"
+                                }
+                            ]
+                        },
+                        "type": "array",
+                        "title": "Location"
+                    },
+                    "msg": {
+                        "type": "string",
+                        "title": "Message"
+                    },
+                    "type": {
+                        "type": "string",
+                        "title": "Error Type"
+                    },
+                    "input": {
+                        "title": "Input"
+                    },
+                    "ctx": {
+                        "type": "object",
+                        "title": "Context"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "loc",
+                    "msg",
+                    "type"
+                ],
+                "title": "ValidationError"
+            }
+        },
+        "securitySchemes": {
+            "HTTPBearer": {
+                "type": "http",
+                "scheme": "bearer"
+            }
+        }
+    },
+    "tags": [
+        {
+            "name": "Santé",
+            "description": "Vérifier que l'API fonctionne."
+        },
+        {
+            "name": "Évaluation",
+            "description": "Lancer le seuil et le test d'un modèle, lire leurs résultats."
+        },
+        {
+            "name": "Inférence",
+            "description": "Analyser un cube entier : choisir un cube, lancer le calcul, lire la carte."
+        }
+    ]
+}
