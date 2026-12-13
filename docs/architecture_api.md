@@ -1,6 +1,6 @@
 # Architecture de l'API d'inférence HSI
 
-Document d'architecture de l'API (dossier `api/`) : rôle, composants, routes, schémas, flux, authentification et autorisation. Mis à jour le 11/12/2026.
+Document d'architecture de l'API (dossier `api/`) : rôle, composants, routes, schémas, flux, authentification et autorisation. Mis à jour le 13/12/2026.
 
 ## 1. Rôle de l'API
 
@@ -87,9 +87,9 @@ L'API ne connaît pas les rôles de l'application (administrateur ou utilisateur
 |---|---|---|
 | R1. Jeton valide | Toutes les routes sauf `/health` | Sinon 401. |
 | R2. Propriétaire du modèle | Toutes les routes d'évaluation et de cube | Le tag MLflow `utilisateur` du run doit être égal au nom du jeton. Sinon 403 (aussi pour un run sans ce tag). Un run inexistant donne 404. L'administrateur n'a pas de droit supplémentaire. |
-| R3. Dataset autorisé et complet | Routes du cube (liste et lancement) | Le dataset demandé doit être dans les datasets de l'utilisateur : ceux de sa liste `datasets_access` (MongoDB) dont l'état est Complet. L'utilisateur envoie un nom, jamais un chemin ; le chemin est retrouvé dans cette liste. Sinon 403. |
+| R3. Dataset autorisé et complet | Routes du cube (liste et lancement), lancement du seuil et du test | Le dataset demandé doit être dans les datasets de l'utilisateur : ceux de sa liste `datasets_access` (MongoDB) dont l'état est Complet. L'utilisateur envoie un nom, jamais un chemin ; le chemin est retrouvé dans cette liste. Sinon 403. |
 | R4. Cube existant | Lancement d'une analyse de cube | Le nom du cube doit figurer dans la liste des cubes du dataset et du split demandés. Sinon 404. |
-| R5. Dataset des calculs | Seuil et test | L'utilisateur ne donne pas de dataset : le script le lit dans les paramètres du run, dont l'utilisateur est propriétaire. |
+| R5. Dataset des calculs | Seuil et test | L'utilisateur ne donne pas de dataset : il est lu dans les paramètres du run. Au lancement, ce dataset doit toujours être autorisé et complet pour l'utilisateur (R3). Sinon 403, aussi pour un run sans dataset. |
 | R6. Un seul calcul à la fois | Lancement du seuil, du test, d'un cube | Verrou global à toute l'API : sinon 409. |
 | R7. Seuil calculé | Lancement d'un cube | Un modèle sans seuil enregistré est refusé (422). |
 | R8. Validation des valeurs | Schémas Pydantic | Étape, split, fraction, noms de cube et de dataset (pas de `..`, pas de `/` dans un nom de cube). Sinon 422. |
@@ -100,7 +100,7 @@ L'API ne connaît pas les rôles de l'application (administrateur ou utilisateur
 |---|---|---|---|---|
 | GET /health | oui | oui | non requis | non |
 | GET /evaluation/{run_id} | non | non | oui | non |
-| POST /evaluation/{run_id}/{etape} | non | non | oui | non (dataset du run) |
+| POST /evaluation/{run_id}/{etape} | non | non | oui | oui (dataset du run) |
 | POST /evaluation/{run_id}/{etape}/arreter | non | non | oui | non |
 | GET /evaluation/{run_id}/figure/{etape} | non | non | oui | non |
 | GET /inference/cube/{run_id}/cubes | non | non | oui | liste limitée aux datasets autorisés |
@@ -110,7 +110,7 @@ L'API ne connaît pas les rôles de l'application (administrateur ou utilisateur
 
 Un utilisateur peut donc : lire, lancer, arrêter et télécharger les résultats de ses propres modèles ; analyser avec un de ses modèles n'importe quel cube de ses datasets autorisés, y compris ceux d'un autre dataset que celui de l'entraînement (le nombre de bandes doit être identique, sinon le calcul s'arrête avec un message clair). Il ne peut pas : toucher au modèle d'un autre, lire un dataset non autorisé, ni lancer un calcul pendant qu'un autre tourne.
 
-Limites connues de l'autorisation : l'arrêt d'un calcul et la lecture de la carte vérifient le modèle, pas le calcul lui-même ; comme un seul calcul tourne à la fois et que le dernier dossier est propre au modèle, le risque est faible. La carte lue est la dernière analyse faite avec ce modèle.
+Limites connues de l'autorisation : l'arrêt d'un calcul et la lecture de la carte vérifient le modèle, pas le calcul lui-même ; comme un seul calcul tourne à la fois et que le dernier dossier est propre au modèle, le risque est faible. La carte lue est la dernière analyse faite avec ce modèle. Après un retrait d'accès à un dataset, le propriétaire du modèle peut encore lire les métriques, les figures et la carte (qui contient une image du cube) issues de calculs faits avant le retrait. Le droit est vérifié au lancement seulement : un calcul déjà en cours n'est pas arrêté.
 
 ## 5. Routes
 

@@ -49,6 +49,13 @@ with col_centre:
         password = st.text_input("Mot de passe", type="password")
         submit = st.form_submit_button("Se connecter")
 
+    # Information sur le cookie utilisé
+    st.caption(
+        "Pour vous garder connecté quand vous rechargez la page, l'application "
+        "utilise un cookie de session, qui sert uniquement à la connexion. "
+        "Il faut se reconnecter au bout de 8 heures."
+    )
+
     # Vérification des identifiants au clic sur le bouton
     if submit:
         user = authenticate_with_role(username, password, role)

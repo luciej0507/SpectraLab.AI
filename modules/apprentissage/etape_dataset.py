@@ -20,6 +20,27 @@ def lister_datasets_complets(users, username: str) -> list:
     return [c for c in chemins if calculer_stats(c)["etat"] == "Complet"]
 
 
+def verifier_acces_dataset(users, username: str, chemin_dataset) -> None:
+    """
+    Vérifie, au moment de lancer un calcul, que l'utilisateur a encore le droit
+    d'utiliser ce dataset et qu'il est toujours Complet.
+
+    Les droits sont relus dans la base : l'administrateur peut les avoir
+    retirés pendant que la page était ouverte.
+
+    Lève PermissionError si le dataset ne peut pas être utilisé.
+    """
+    chemin = str(chemin_dataset)
+    autorise = bool(username) and chemin in get_datasets_autorises(users, username)
+
+    # L'état du dataset n'est lu que si l'utilisateur y a droit
+    if not autorise or calculer_stats(chemin)["etat"] != "Complet":
+        raise PermissionError(
+            "Vous n'avez plus accès à ce dataset, ou il n'est plus complet. "
+            "Revenez à l'étape Dataset."
+        )
+
+
 def resume_dataset(chemin_dataset: str) -> dict:
     """
     Renvoie un petit résumé d'un dataset : nombre total de cubes, nombre

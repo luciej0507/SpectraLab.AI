@@ -56,7 +56,7 @@ def main():
 
     # Entraînement lancé précédemment : retrouvé même après avoir quitté l'application
     if (
-        lire_run_en_cours() is not None
+        lire_run_en_cours(st.session_state.get("username")) is not None
         and st.session_state[etat.ETAPE] != etat.ETAPE_LANCEMENT
     ):
         st.info("Un entraînement lancé précédemment est disponible.")

@@ -25,15 +25,29 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 ALGORITHME = "HS256"
 DUREE_MINUTES = 15
 
+# Une clé trop courte pourrait être devinée par essais successifs
+LONGUEUR_MINIMALE_CLE = 32
+# Ancienne valeur d'exemple de .env.example : elle est publique, donc refusée
+CLE_EXEMPLE = "changer_cette_valeur"
+
 # Ajoute le bouton "Authorize" dans la documentation Swagger (/docs)
 securite = HTTPBearer(auto_error=False)
 
 
 def lire_cle() -> str:
-    """Lit la clé secrète dans le .env. Lève une erreur si elle manque."""
+    """
+    Lit la clé secrète dans le .env.
+
+    Lève RuntimeError si elle manque, si c'est la valeur d'exemple ou si elle
+    fait moins de 32 caractères.
+    """
     cle = os.getenv("JWT_SECRET", "")
     if not cle:
         raise RuntimeError("JWT_SECRET est absent du fichier .env")
+    if cle == CLE_EXEMPLE or len(cle) < LONGUEUR_MINIMALE_CLE:
+        raise RuntimeError(
+            "JWT_SECRET n'est pas assez sûr : il faut au moins 32 caractères aléatoires"
+        )
     return cle
 
 

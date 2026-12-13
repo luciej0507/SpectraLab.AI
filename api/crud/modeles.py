@@ -131,13 +131,42 @@ def lire_carte_cube(run_id: str) -> bytes:
     return calculs.lire_carte_cube(run_id)
 
 
+def verifier_dataset_du_modele(run_id: str, utilisateur: str):
+    """
+    Vérifie que l'utilisateur a toujours le droit d'utiliser le dataset du modèle.
+
+    Le seuil et le test lisent le dataset d'entraînement, noté dans les paramètres
+    du run MLflow. L'administrateur a pu retirer l'accès depuis l'entraînement.
+    Lève PermissionError si le dataset n'est plus autorisé, n'est plus complet,
+    ou si on ne le retrouve pas.
+    """
+    message = "Vous n'avez plus accès au dataset de ce modèle, ou il n'est plus complet."
+
+    parametres = mlflow_run.lire_run(run_id).data.params
+    if "dataset" not in parametres:
+        raise PermissionError(message)
+    try:
+        dataset_modele = dataset_autorise(parametres["dataset"])
+    except ValueError:
+        # Le dataset est en dehors du dossier des datasets
+        raise PermissionError(message)
+
+    for chemin in chemins_datasets_autorises(utilisateur).values():
+        if Path(chemin).resolve() == dataset_modele:
+            return
+    raise PermissionError(message)
+
+
 def lancer_evaluation(run_id: str, etape: str, fraction_test: int, utilisateur: str):
     """
     Lance le calcul du seuil ou du test en arrière-plan. Renvoie l'identifiant du job.
 
     Lève ValueError si la demande n'est pas valide (par exemple le test sans
-    seuil), et calculs.CalculEnCours si un autre calcul tourne.
+    seuil), PermissionError si le dataset du modèle n'est plus autorisé, et
+    calculs.CalculEnCours si un autre calcul tourne.
     """
+    # Le droit sur le dataset est vérifié à chaque lancement
+    verifier_dataset_du_modele(run_id, utilisateur)
     # Le test a besoin du seuil : on le vérifie tout de suite
     if etape == "test" and mlflow_run.lire_seuil_stocke(run_id) is None:
         raise ValueError("Le seuil de ce modèle n'est pas encore calculé : lancez d'abord le seuil.")

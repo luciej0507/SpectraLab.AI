@@ -17,9 +17,11 @@ from pathlib import Path
 
 import yaml
 
+from modules.apprentissage.etape_dataset import verifier_acces_dataset
 from modules.config import DOSSIER_DONNEES_APP, RACINE_PROJET
 from modules import etat_gpus
 from modules.datasets.stats import SPLITS, lire_dimensions, lister_cubes
+from modules.db_mongo import get_users_collection
 from modules.jobs import (
     EN_ATTENTE,
     EN_COURS,
@@ -554,9 +556,14 @@ def lancer_patching(chemin_dataset, splits: list, noms_formats: list, full_width
     L'application ne lance pas le script : c'est le worker qui le fait, dès
     qu'il est disponible. Le patching continue donc si la page est fermée.
 
-    Lève RuntimeError si un patching est déjà en attente ou en cours pour
-    ce dataset.
+    `utilisateur` : nom de la personne qui lance. Sans nom, le lancement est
+    refusé.
+
+    Lève PermissionError si elle n'a pas le droit d'utiliser le dataset, et
+    RuntimeError si un patching est déjà en attente ou en cours pour ce dataset.
     """
+    verifier_acces_dataset(get_users_collection(), utilisateur, chemin_dataset)
+
     jobs = get_jobs_collection()
     cle = str(chemin_dataset)
 

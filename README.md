@@ -24,6 +24,7 @@ L'API est utilisée par la page Inférence de l'application : calcul du seuil, t
 Toutes ses routes, sauf `/health`, demandent un jeton (fabriqué par l'application, avec la clé `JWT_SECRET` du `.env`).
 Pour consulter la liste des routes depuis le serveur, ouvrir http://localhost:8000/docs.
 L'architecture, les routes et les règles d'accès sont décrites dans `docs/architecture_api.md`.
+La description OpenAPI de l'API est consultable dans `docs/openapi.json`.
 
 Les calculs se règlent avec `EVALUATION_NB_THREADS` et `EVALUATION_NB_WORKERS` dans le `.env`
 (après une modification : `docker compose up -d api`).
@@ -48,12 +49,13 @@ cd labisen-hsi-app
 cp .env.example .env
 ```
 
-Puis ouvrir `.env` et renseigner ces quatre lignes :
+Puis ouvrir `.env` et renseigner ces cinq lignes :
 
 - `MONGO_DB_NAME` : le nom de la base de données.
 - `DATASETS_PATH` : le dossier du serveur qui contient les datasets.
 - `DONNEES_APP_PATH` : le dossier du projet sur le serveur (celui qui contient `entrainements/` et `suivi_patching/`).
-- `MLFLOW_URL_PUBLIQUE` : l'adresse de MLflow ouverte dans le navigateur, par exemple `http://nom-du-serveur:5000`.
+- `MLFLOW_URL_PUBLIQUE` : l'adresse de MLflow ouverte dans le navigateur : `http://localhost:5000` (voir « Ouvrir MLflow » plus bas).
+- `JWT_SECRET` : la clé secrète de l'API, au moins 32 caractères aléatoires. La générer avec `python3 -c "import secrets; print(secrets.token_hex(32))"`. La remplacer si elle a pu être vue par quelqu'un d'autre.
 
 Les autres lignes du fichier sont déjà réglées par Docker, il n'y a rien à faire.
 
@@ -71,7 +73,7 @@ Pour vérifier que tout tourne :
 docker compose ps
 ```
 
-Les quatre containers doivent être "Up" (et `mongo` et `mlflow` "healthy").
+Les cinq containers doivent être "Up" (et `mongo` et `mlflow` "healthy").
 
 ### 4. Créer le compte administrateur (une seule fois)
 
@@ -84,6 +86,23 @@ Le script demande un nom d'utilisateur et un mot de passe.
 ### 5. Ouvrir le site
 
 Aller sur http://localhost:8501. Si le serveur est distant, remplacer `localhost` par le nom du serveur, ou utiliser une redirection de port SSH ou VS Code.
+
+## Ouvrir MLflow
+
+MLflow n'a pas de mot de passe. Son port (5000) est donc ouvert seulement sur le serveur lui-même : l'adresse `http://nom-du-serveur:5000` ne fonctionne pas.
+
+Depuis son ordinateur, il faut rediriger le port 5000 :
+
+- avec VS Code connecté au serveur : onglet **Ports**, puis **Forward a Port**, et saisir `5000` ;
+- ou avec SSH, dans un terminal à laisser ouvert :
+
+```bash
+ssh -L 5000:localhost:5000 utilisateur@nom-du-serveur
+```
+
+Ouvrir ensuite http://localhost:5000.
+
+Limite connue : toute personne qui a un compte sur le serveur peut encore accéder à MLflow.
 
 ## Commandes utiles
 

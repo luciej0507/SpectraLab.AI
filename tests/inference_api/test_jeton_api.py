@@ -94,3 +94,19 @@ def test_run_inexistant(monkeypatch):
 def test_health_sans_jeton():
     """/health reste ouvert à tous."""
     assert client.get("/health").status_code == 200
+
+
+@pytest.mark.parametrize("cle", ["", "changer_cette_valeur", "a" * 31])
+def test_cle_absente_d_exemple_ou_trop_courte_refusee(monkeypatch, cle):
+    """Aucun jeton n'est fabriqué avec une clé qui n'est pas sûre."""
+    monkeypatch.setenv("JWT_SECRET", cle)
+
+    with pytest.raises(RuntimeError, match="JWT_SECRET"):
+        creer_token("alice")
+
+
+def test_cle_de_32_caracteres_acceptee(monkeypatch):
+    """32 caractères est la longueur minimale acceptée."""
+    monkeypatch.setenv("JWT_SECRET", "a" * 32)
+
+    assert creer_token("alice")

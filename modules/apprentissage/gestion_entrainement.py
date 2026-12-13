@@ -29,6 +29,7 @@ import sys
 import time
 from pathlib import Path
 
+from modules.apprentissage.etape_dataset import verifier_acces_dataset
 from modules.config import (
     DOSSIER_ENTRAINEMENTS,
     MLFLOW_BASE_DONNEES,
@@ -40,6 +41,7 @@ from modules.config import (
     MLFLOW_URL_INTERNE,
     RACINE_PROJET,
 )
+from modules.db_mongo import get_users_collection
 from modules.jobs import (
     ANNULE,
     EN_ATTENTE,
@@ -49,9 +51,9 @@ from modules.jobs import (
     TYPE_ENTRAINEMENT,
     creer_job,
     demander_arret,
-    dernier_job,
     existe_job_actif,
     get_jobs_collection,
+    lister_jobs,
     masquer_job,
 )
 
@@ -166,19 +168,29 @@ def lancer_entrainement(dataset, config: dict, gpu: int, utilisateur=None):
     dataset     : chemin du dataset choisi à l'étape 1
     config      : configuration validée à l'étape Paramétrage
     gpu         : indice du GPU choisi
-    utilisateur : nom de l'utilisateur qui lance l'entraînement (facultatif)
+    utilisateur : nom de l'utilisateur qui lance l'entraînement. Sans nom,
+                  le lancement est refusé.
 
     C'est le worker qui lance le script, dès qu'il est disponible. Les
     vérifications rapides (CSV présents, configuration valide) sont faites
     ici pour que l'utilisateur voie l'erreur tout de suite.
 
-    Lève RuntimeError si un entraînement est déjà en attente ou en cours,
+    Lève PermissionError si l'utilisateur n'a pas le droit d'utiliser le
+    dataset, RuntimeError si un entraînement est déjà en attente ou en cours,
     et FileNotFoundError si un CSV est introuvable.
     """
+    # Le droit sur le dataset est vérifié avant tout le reste
+    verifier_acces_dataset(get_users_collection(), utilisateur, dataset)
+
     jobs = get_jobs_collection()
 
+    # Un seul entraînement à la fois, tous utilisateurs confondus. Le message
+    # ne donne aucun détail sur l'entraînement d'une autre personne.
     if existe_job_actif(jobs, TYPE_ENTRAINEMENT):
-        raise RuntimeError("Un entraînement est déjà en attente ou en cours.")
+        mien = dernier_entrainement(jobs, utilisateur)
+        if mien is not None and mien["etat"] in ETATS_NON_FINIS:
+            raise RuntimeError("Vous avez déjà un entraînement en attente ou en cours.")
+        raise RuntimeError("Un autre utilisateur a un entraînement en cours. Réessayez plus tard.")
 
     # Les CSV d'entraînement, et de validation seulement si elle est activée,
     # doivent exister (sinon FileNotFoundError)
@@ -237,10 +249,25 @@ def construire_run(job: dict) -> dict:
     }
 
 
-def lire_run_en_cours():
+def dernier_entrainement(jobs, utilisateur):
     """
-    Renvoie les informations du dernier entraînement lancé, ou None s'il n'y
-    en a pas (ou si l'utilisateur l'a retiré avec oublier_run).
+    Renvoie le dernier job d'entraînement de cet utilisateur, ou None.
+
+    Sans nom d'utilisateur, on ne renvoie rien : on ne doit jamais tomber sur
+    l'entraînement d'une autre personne.
+    """
+    if not utilisateur:
+        return None
+    resultats = lister_jobs(jobs, TYPE_ENTRAINEMENT, limite=1, utilisateur=utilisateur)
+    if not resultats:
+        return None
+    return resultats[0]
+
+
+def lire_run_en_cours(utilisateur):
+    """
+    Renvoie les informations du dernier entraînement de cet utilisateur, ou
+    None s'il n'y en a pas (ou s'il l'a retiré avec oublier_run).
 
     Dictionnaire renvoyé :
         job_id        : identifiant du job dans MongoDB
@@ -256,7 +283,7 @@ def lire_run_en_cours():
                         si le run n'a pas encore démarré)
     """
     jobs = get_jobs_collection()
-    job = dernier_job(jobs, TYPE_ENTRAINEMENT)
+    job = dernier_entrainement(jobs, utilisateur)
     if job is None or job.get("masque"):
         return None
     return construire_run(job)
@@ -319,28 +346,28 @@ def lire_log_filtre(dossier, nb_lignes: int = 20, arret_demande: bool = False) -
 # Arrêt
 # ---------------------------------------------------------------------------
 
-def arreter_entrainement():
+def arreter_entrainement(utilisateur):
     """
-    Demande l'arrêt de l'entraînement en attente ou en cours.
+    Demande l'arrêt de l'entraînement de cet utilisateur, en attente ou en cours.
 
     Un entraînement en attente est annulé tout de suite. Pour un entraînement
     en cours, c'est le worker qui arrête le script dans les secondes qui
     suivent (arrêt poli, puis forcé), libère le GPU et clôture le run MLflow.
     """
     jobs = get_jobs_collection()
-    job = dernier_job(jobs, TYPE_ENTRAINEMENT)
+    job = dernier_entrainement(jobs, utilisateur)
     if job is not None:
         demander_arret(jobs, job["_id"])
 
 
-def oublier_run():
+def oublier_run(utilisateur):
     """
-    Retire l'entraînement terminé de l'écran de suivi.
+    Retire l'entraînement terminé de cet utilisateur de l'écran de suivi.
 
     Son job et ses fichiers sont conservés. Sans effet si l'entraînement
     attend ou tourne encore.
     """
     jobs = get_jobs_collection()
-    job = dernier_job(jobs, TYPE_ENTRAINEMENT)
+    job = dernier_entrainement(jobs, utilisateur)
     if job is not None:
         masquer_job(jobs, job["_id"])
