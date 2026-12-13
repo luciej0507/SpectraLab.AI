@@ -14,14 +14,14 @@ import pytest
 
 import worker
 from modules import jobs as file_jobs
-from modules.apprentissage import etape_patching, gestion_entrainement
+from modules.apprentissage import etape_dataset, etape_patching, gestion_entrainement
 from modules.apprentissage.etape_lancement_suivi import etat_du_run
 
 DATASET = "/data/avoine"
 
 
 @pytest.fixture(autouse=True)
-def decor(monkeypatch, tmp_path, jobs):
+def decor(monkeypatch, tmp_path, jobs, users, creer_compte):
     """
     Prépare un décor sûr pour chaque test :
     - on travaille dans un dossier temporaire (les fichiers de suivi du
@@ -34,6 +34,21 @@ def decor(monkeypatch, tmp_path, jobs):
     monkeypatch.setattr(etape_patching, "get_jobs_collection", lambda: jobs)
     monkeypatch.setattr(gestion_entrainement, "get_jobs_collection", lambda: jobs)
 
+    # Deux comptes qui ont le droit sur les datasets utilisés dans les tests
+    datasets = [
+        DATASET,
+        "/data/ble",
+        str(tmp_path / "dataset"),
+        str(tmp_path / "inexistant"),
+    ]
+    for nom in ["alice", "bob"]:
+        creer_compte(nom)
+        users.update_one({"username": nom}, {"$set": {"datasets_access": datasets}})
+    monkeypatch.setattr(etape_patching, "get_users_collection", lambda: users)
+    monkeypatch.setattr(gestion_entrainement, "get_users_collection", lambda: users)
+    # Par défaut, tous les datasets sont complets
+    monkeypatch.setattr(etape_dataset, "calculer_stats", lambda chemin: {"etat": "Complet"})
+
 
 def demarrer(jobs):
     """Fait comme le worker : réserve le prochain job (il passe "en cours")."""
@@ -41,7 +56,8 @@ def demarrer(jobs):
 
 
 def lancer_un_patching(dataset=DATASET, **options):
-    """Lance un patching avec des paramètres plausibles."""
+    """Lance un patching avec des paramètres plausibles (pour alice par défaut)."""
+    options.setdefault("utilisateur", "alice")
     return etape_patching.lancer_patching(
         dataset, ["Train", "Val"], ["w100_h100_sl50_sc50"], False, **options
     )
@@ -371,7 +387,7 @@ def test_lancer_entrainement_csv_manquant_ne_cree_aucun_job(jobs, tmp_path):
     """Si le CSV est introuvable, l'erreur est immédiate et rien n'est déposé."""
     with pytest.raises(FileNotFoundError, match="CSV introuvable"):
         gestion_entrainement.lancer_entrainement(
-            tmp_path / "inexistant", config_entrainement(), gpu=0
+            tmp_path / "inexistant", config_entrainement(), gpu=0, utilisateur="alice"
         )
 
     assert jobs.count_documents({}) == 0
@@ -383,7 +399,7 @@ def test_lancer_entrainement_avec_validation_exige_le_csv_val(jobs, tmp_path):
 
     with pytest.raises(FileNotFoundError, match="val"):
         gestion_entrainement.lancer_entrainement(
-            dataset, config_entrainement(validation=True), gpu=0
+            dataset, config_entrainement(validation=True), gpu=0, utilisateur="alice"
         )
 
     assert jobs.count_documents({}) == 0
@@ -668,3 +684,42 @@ def test_le_refus_ne_dit_pas_qui_a_lance_l_entrainement(jobs, tmp_path):
 
     assert "alice" not in str(erreur.value)
     assert jobs.count_documents({}) == 1
+
+
+# ---------------------------------------------------------------------------
+# Droit sur le dataset, vérifié au moment du lancement
+# ---------------------------------------------------------------------------
+
+def lancer_les_deux(tmp_path, utilisateur):
+    """Essaie un patching puis un entraînement : les deux doivent être refusés."""
+    dataset = preparer_dataset(tmp_path, avec_val=True)
+    with pytest.raises(PermissionError, match="plus accès"):
+        lancer_un_patching(str(dataset), utilisateur=utilisateur)
+    with pytest.raises(PermissionError, match="plus accès"):
+        lancer_un_entrainement(tmp_path, utilisateur=utilisateur)
+
+
+def test_acces_retire_le_lancement_est_refuse(jobs, users, tmp_path):
+    """L'administrateur a retiré le droit pendant que la page était ouverte."""
+    users.update_one({"username": "alice"}, {"$set": {"datasets_access": []}})
+
+    lancer_les_deux(tmp_path, "alice")
+
+    assert jobs.count_documents({}) == 0
+
+
+def test_dataset_incomplet_le_lancement_est_refuse(jobs, monkeypatch, tmp_path):
+    """Le dataset n'est plus complet."""
+    monkeypatch.setattr(etape_dataset, "calculer_stats", lambda chemin: {"etat": "Incomplet"})
+
+    lancer_les_deux(tmp_path, "alice")
+
+    assert jobs.count_documents({}) == 0
+
+
+@pytest.mark.parametrize("utilisateur", ["inconnu", None])
+def test_sans_compte_le_lancement_est_refuse(jobs, tmp_path, utilisateur):
+    """Utilisateur inconnu ou sans nom : aucun job n'est créé."""
+    lancer_les_deux(tmp_path, utilisateur)
+
+    assert jobs.count_documents({}) == 0

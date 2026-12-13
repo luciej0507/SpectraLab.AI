@@ -29,6 +29,7 @@ import sys
 import time
 from pathlib import Path
 
+from modules.apprentissage.etape_dataset import verifier_acces_dataset
 from modules.config import (
     DOSSIER_ENTRAINEMENTS,
     MLFLOW_BASE_DONNEES,
@@ -40,6 +41,7 @@ from modules.config import (
     MLFLOW_URL_INTERNE,
     RACINE_PROJET,
 )
+from modules.db_mongo import get_users_collection
 from modules.jobs import (
     ANNULE,
     EN_ATTENTE,
@@ -166,15 +168,20 @@ def lancer_entrainement(dataset, config: dict, gpu: int, utilisateur=None):
     dataset     : chemin du dataset choisi à l'étape 1
     config      : configuration validée à l'étape Paramétrage
     gpu         : indice du GPU choisi
-    utilisateur : nom de l'utilisateur qui lance l'entraînement (facultatif)
+    utilisateur : nom de l'utilisateur qui lance l'entraînement. Sans nom,
+                  le lancement est refusé.
 
     C'est le worker qui lance le script, dès qu'il est disponible. Les
     vérifications rapides (CSV présents, configuration valide) sont faites
     ici pour que l'utilisateur voie l'erreur tout de suite.
 
-    Lève RuntimeError si un entraînement est déjà en attente ou en cours,
+    Lève PermissionError si l'utilisateur n'a pas le droit d'utiliser le
+    dataset, RuntimeError si un entraînement est déjà en attente ou en cours,
     et FileNotFoundError si un CSV est introuvable.
     """
+    # Le droit sur le dataset est vérifié avant tout le reste
+    verifier_acces_dataset(get_users_collection(), utilisateur, dataset)
+
     jobs = get_jobs_collection()
 
     # Un seul entraînement à la fois, tous utilisateurs confondus. Le message
