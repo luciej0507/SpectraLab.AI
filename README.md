@@ -48,12 +48,13 @@ cd labisen-hsi-app
 cp .env.example .env
 ```
 
-Puis ouvrir `.env` et renseigner ces quatre lignes :
+Puis ouvrir `.env` et renseigner ces cinq lignes :
 
 - `MONGO_DB_NAME` : le nom de la base de données.
 - `DATASETS_PATH` : le dossier du serveur qui contient les datasets.
 - `DONNEES_APP_PATH` : le dossier du projet sur le serveur (celui qui contient `entrainements/` et `suivi_patching/`).
 - `MLFLOW_URL_PUBLIQUE` : l'adresse de MLflow ouverte dans le navigateur : `http://localhost:5000` (voir « Ouvrir MLflow » plus bas).
+- `JWT_SECRET` : la clé secrète de l'API, au moins 32 caractères aléatoires. La générer avec `python3 -c "import secrets; print(secrets.token_hex(32))"`. La remplacer si elle a pu être vue par quelqu'un d'autre.
 
 Les autres lignes du fichier sont déjà réglées par Docker, il n'y a rien à faire.
 
@@ -71,7 +72,7 @@ Pour vérifier que tout tourne :
 docker compose ps
 ```
 
-Les quatre containers doivent être "Up" (et `mongo` et `mlflow` "healthy").
+Les cinq containers doivent être "Up" (et `mongo` et `mlflow` "healthy").
 
 ### 4. Créer le compte administrateur (une seule fois)
 
