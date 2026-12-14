@@ -277,19 +277,32 @@ def arret_est_demande(jobs, job_id) -> bool:
 # Exécution (côté worker)
 # ---------------------------------------------------------------------------
 
-def reserver_prochain_job(jobs) -> Optional[dict]:
+def reserver_prochain_job(jobs, gpus_occupes=None, types_exclus=None) -> Optional[dict]:
     """
     Réserve le plus ancien job "en attente" et le passe à "en cours".
 
-    Renvoie le job, ou None si la file est vide.
+    gpus_occupes : numéros des GPU déjà utilisés. Les jobs qui demandent l'un
+                   de ces GPU restent en attente.
+    types_exclus : types de job à ne pas prendre pour le moment.
+
+    Renvoie le job, ou None si aucun job ne peut démarrer.
 
     La recherche et le changement d'état se font en UNE SEULE opération
     (find_one_and_update). Si deux workers tournaient en même temps, ils ne
     pourraient donc jamais prendre le même job.
     """
     maintenant_ = maintenant()
+
+    # On ne cherche que parmi les jobs qui peuvent démarrer maintenant
+    filtre = {"etat": EN_ATTENTE}
+    if gpus_occupes:
+        # "$nin" veut dire : la valeur n'est pas dans la liste
+        filtre["gpu"] = {"$nin": list(gpus_occupes)}
+    if types_exclus:
+        filtre["type"] = {"$nin": list(types_exclus)}
+
     return jobs.find_one_and_update(
-        {"etat": EN_ATTENTE},
+        filtre,
         {"$set": {"etat": EN_COURS, "demarre_le": maintenant_, "maj_le": maintenant_}},
         sort=[("cree_le", ASCENDING), ("_id", ASCENDING)],
         return_document=ReturnDocument.AFTER,

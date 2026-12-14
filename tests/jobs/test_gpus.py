@@ -8,7 +8,6 @@ fausse collection mongomock.
 """
 
 import subprocess
-import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -16,8 +15,8 @@ import pytest
 from pymongo.errors import PyMongoError
 
 import worker
+from ui.apprentissage.etape4_lancement import gpu_recommande, html_carte_gpu
 from modules import etat_gpus
-from modules import jobs as file_jobs
 from modules.apprentissage import etape_lancement_suivi, etape_patching
 
 SORTIE_DEUX_GPU = "0, 12, 2048, 24576, 45\n1, 87, 20480, 24576, 72\n"
@@ -268,17 +267,26 @@ def test_une_panne_de_mongodb_n_interrompt_pas_le_worker(releves, capsys):
     assert "non publié" in capsys.readouterr().out
 
 
-def test_le_worker_publie_pendant_la_surveillance_d_un_job(jobs, etat, releves, monkeypatch, tmp_path):
+def test_le_worker_publie_a_chaque_tour_de_la_boucle_principale(jobs, etat, releves, monkeypatch):
     """Pendant un long entraînement, l'état des GPU reste à jour."""
-    monkeypatch.setattr(worker, "INTERVALLE_SURVEILLANCE", 0.05)
-    job_id = file_jobs.creer_job(jobs, file_jobs.TYPE_PATCHING, {})
-    # Un script qui dure un peu, pour que la surveillance fasse quelques tours
-    processus = worker.lancer_processus(
-        [sys.executable, "-c", "import time; time.sleep(0.3)"], tmp_path / "faux.log"
-    )
+    tours = []
 
-    worker.surveiller(jobs, job_id, processus)
+    def faux_demarrage(*arguments):
+        tours.append(1)
+        if len(tours) == 3:
+            raise KeyboardInterrupt
+        return False
 
+    monkeypatch.setattr(worker, "get_jobs_collection", lambda: jobs)
+    monkeypatch.setattr(worker, "demarrer_prochain_job", faux_demarrage)
+    monkeypatch.setattr(worker, "INTERVALLE_GPUS", 0)
+    monkeypatch.setattr(worker, "INTERVALLE_FILE", 0)
+    monkeypatch.setattr(worker.signal, "signal", lambda *arguments: None)
+    monkeypatch.chdir(worker.RACINE_PROJET)
+
+    worker.main()
+
+    assert len(releves) >= 3
     assert etat_gpus.lire_etat_gpus(etat)["gpus"] == GPUS
 
 
@@ -295,3 +303,26 @@ def test_patching_worker_actif_apres_publication(etat, monkeypatch):
     etat_gpus.publier_etat_gpus(etat, GPUS)
 
     assert etape_patching.worker_actif() is True
+
+
+# ---------------------------------------------------------------------------
+# Cartes GPU de la page Apprentissage
+# ---------------------------------------------------------------------------
+
+def test_le_gpu_recommande_evite_un_gpu_occupe():
+    gpus = [
+        {"index": 0, "utilisation": 5, "memoire_utilisee": 1.0},
+        {"index": 1, "utilisation": 40, "memoire_utilisee": 8.0},
+    ]
+
+    assert gpu_recommande(gpus) == 0
+    assert gpu_recommande(gpus, occupes={0}) == 1
+    # Tous occupés : on recommande quand même le moins chargé
+    assert gpu_recommande(gpus, occupes={0, 1}) == 0
+
+
+def test_la_carte_signale_un_entrainement_en_cours():
+    gpu = {"index": 0, "utilisation": 90, "memoire_utilisee": 20.0, "memoire_totale": 24.0}
+
+    assert "Entraînement en cours" in html_carte_gpu(gpu, False, occupe=True)
+    assert "Entraînement en cours" not in html_carte_gpu(gpu, False)

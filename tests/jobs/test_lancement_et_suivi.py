@@ -55,6 +55,15 @@ def demarrer(jobs):
     return file_jobs.reserver_prochain_job(jobs)
 
 
+def traiter_un_job(jobs):
+    """Lance le prochain job comme le worker, puis attend la fin de son thread."""
+    jobs_en_cours = []
+    lance = worker.demarrer_prochain_job(jobs, jobs_en_cours)
+    for job in jobs_en_cours:
+        job["thread"].join()
+    return lance
+
+
 def lancer_un_patching(dataset=DATASET, **options):
     """Lance un patching avec des paramètres plausibles (pour alice par défaut)."""
     options.setdefault("utilisateur", "alice")
@@ -596,7 +605,7 @@ def test_patching_de_bout_en_bout(jobs, monkeypatch, tmp_path):
     lancer_un_patching()
     assert etape_patching.etat_job(DATASET)["en_attente"] is True
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     assert etape_patching.etat_job(DATASET)["etat"] == "termine"
 
@@ -621,7 +630,7 @@ def test_arret_d_entrainement_de_bout_en_bout(jobs, monkeypatch, tmp_path):
     # posée avant que le worker ne regarde (il la voit à son premier passage)
     file_jobs.mettre_a_jour(jobs, job_id, arret_demande=True)
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     run = gestion_entrainement.lire_run_en_cours("alice")
     assert run["vivant"] is False
@@ -675,15 +684,23 @@ def test_le_run_de_chacun_reste_visible_apres_celui_d_un_autre(jobs, tmp_path):
     assert gestion_entrainement.lire_run_en_cours("bob")["job_id"] == job_bob
 
 
-def test_le_refus_ne_dit_pas_qui_a_lance_l_entrainement(jobs, tmp_path):
-    """Un seul entraînement à la fois : bob est prévenu sans détail sur alice."""
+def test_deux_utilisateurs_peuvent_avoir_un_entrainement_en_meme_temps(jobs, tmp_path):
+    """L'entraînement d'alice n'empêche pas bob de déposer le sien."""
     lancer_un_entrainement(tmp_path)
+    lancer_un_entrainement(tmp_path, utilisateur="bob")
 
-    with pytest.raises(RuntimeError, match="autre utilisateur") as erreur:
-        lancer_un_entrainement(tmp_path, utilisateur="bob")
+    assert jobs.count_documents({}) == 2
 
-    assert "alice" not in str(erreur.value)
-    assert jobs.count_documents({}) == 1
+
+def test_gpus_avec_entrainement_ne_compte_que_les_jobs_en_cours(jobs, tmp_path):
+    """Un entraînement en attente n'occupe pas encore son GPU."""
+    lancer_un_entrainement(tmp_path)
+    assert gestion_entrainement.gpus_avec_entrainement(jobs) == set()
+
+    job = demarrer(jobs)
+
+    assert gestion_entrainement.gpus_avec_entrainement(jobs) == {job["gpu"]}
+    assert gestion_entrainement.lire_run_en_cours("alice")["gpu"] == job["gpu"]
 
 
 # ---------------------------------------------------------------------------

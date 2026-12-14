@@ -29,6 +29,19 @@ La description OpenAPI de l'API est consultable dans `docs/openapi.json`.
 Les calculs se règlent avec `EVALUATION_NB_THREADS` et `EVALUATION_NB_WORKERS` dans le `.env`
 (après une modification : `docker compose up -d api`).
 
+## Plusieurs entraînements en même temps
+
+Le worker peut faire tourner plusieurs entraînements à la fois :
+
+- un seul entraînement par GPU ;
+- au maximum `WORKER_MAX_ENTRAINEMENTS` entraînements (fichier `.env`, 2 par défaut) ;
+- un seul entraînement par utilisateur, en attente ou en cours ;
+- un seul patching à la fois, en parallèle des entraînements.
+
+Un entraînement dont le GPU est occupé reste en attente, puis démarre tout seul.
+Après une modification du `.env`, lancer `docker compose up -d worker` quand aucun
+entraînement ne tourne.
+
 ## Prérequis
 
 - Docker et Docker Compose

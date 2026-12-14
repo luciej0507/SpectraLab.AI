@@ -57,13 +57,38 @@ def job_patching(jobs, **options):
     return file_jobs.creer_job(jobs, file_jobs.TYPE_PATCHING, parametres, **options)
 
 
+def traiter_un_job(jobs):
+    """Lance le prochain job comme le worker, puis attend la fin de son thread."""
+    jobs_en_cours = []
+    lance = worker.demarrer_prochain_job(jobs, jobs_en_cours)
+    for job in jobs_en_cours:
+        job["thread"].join()
+    return lance
+
+
+def job_entrainement(jobs, gpu):
+    """Crée un job d'entraînement sur le GPU donné."""
+    return file_jobs.creer_job(jobs, file_jobs.TYPE_ENTRAINEMENT, {}, gpu=gpu)
+
+
+def lancer_tout(jobs, jobs_en_cours):
+    """Lance tous les jobs qui peuvent démarrer."""
+    while worker.demarrer_prochain_job(jobs, jobs_en_cours):
+        pass
+
+
+def etats(jobs, identifiants):
+    """Renvoie l'état de chaque job."""
+    return [file_jobs.lire_job(jobs, job_id)["etat"] for job_id in identifiants]
+
+
 # ---------------------------------------------------------------------------
 # File d'attente
 # ---------------------------------------------------------------------------
 
 def test_traiter_un_job_sur_une_file_vide_renvoie_false(jobs):
     """Sans job en attente, le worker n'a rien à faire."""
-    assert worker.traiter_un_job(jobs) is False
+    assert traiter_un_job(jobs) is False
 
 
 # ---------------------------------------------------------------------------
@@ -75,7 +100,7 @@ def test_un_script_qui_reussit_donne_un_job_termine(jobs, monkeypatch, tmp_path)
     monkeypatch.setattr(worker, "lancer_patching_job", faux_lancement("pass", tmp_path))
     job_id = job_patching(jobs)
 
-    assert worker.traiter_un_job(jobs) is True
+    assert traiter_un_job(jobs) is True
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.TERMINE
@@ -91,7 +116,7 @@ def test_un_script_qui_echoue_donne_un_job_en_erreur(jobs, monkeypatch, tmp_path
     )
     job_id = job_patching(jobs)
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.ERREUR
@@ -106,7 +131,7 @@ def test_un_lancement_impossible_donne_un_job_en_erreur(jobs, monkeypatch):
     monkeypatch.setattr(worker, "lancer_patching_job", lancement_en_panne)
     job_id = job_patching(jobs)
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.ERREUR
@@ -123,7 +148,7 @@ def test_un_type_de_job_inconnu_donne_un_job_en_erreur(jobs):
         "cree_le": file_jobs.maintenant(),
     })
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     job = file_jobs.lire_job(jobs, resultat.inserted_id)
     assert job["etat"] == file_jobs.ERREUR
@@ -136,14 +161,14 @@ def test_le_worker_enchaine_les_jobs_dans_l_ordre(jobs, monkeypatch, tmp_path):
     premier = job_patching(jobs)
     deuxieme = job_patching(jobs)
 
-    assert worker.traiter_un_job(jobs) is True
+    assert traiter_un_job(jobs) is True
     assert file_jobs.lire_job(jobs, premier)["etat"] == file_jobs.TERMINE
     assert file_jobs.lire_job(jobs, deuxieme)["etat"] == file_jobs.EN_ATTENTE
 
-    assert worker.traiter_un_job(jobs) is True
+    assert traiter_un_job(jobs) is True
     assert file_jobs.lire_job(jobs, deuxieme)["etat"] == file_jobs.TERMINE
 
-    assert worker.traiter_un_job(jobs) is False
+    assert traiter_un_job(jobs) is False
 
 
 def test_une_panne_de_mongodb_pendant_la_surveillance_ne_tue_pas_le_script(jobs, monkeypatch, tmp_path):
@@ -188,7 +213,7 @@ def test_un_arret_demande_arrete_vraiment_le_script(jobs, monkeypatch, tmp_path)
     # sur un job "en cours" (voir demander_arret)
     file_jobs.mettre_a_jour(jobs, job_id, arret_demande=True)
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.ANNULE
@@ -207,34 +232,46 @@ def test_un_arret_note_annule_dans_le_suivi_du_patching(jobs, monkeypatch, tmp_p
     job_id = job_patching(jobs)
     file_jobs.mettre_a_jour(jobs, job_id, arret_demande=True)
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     suivi = worker.lire_suivi("/data/avoine")
     assert suivi["etat"] == "annule"
     assert suivi["cubes_faits"] == 4  # le reste du suivi est conservé
 
 
-def test_l_arret_du_worker_marque_le_job_interrompu(jobs, monkeypatch, tmp_path):
-    """Si le worker reçoit Ctrl+C pendant un job, le script est arrêté et le job est "interrompu"."""
+def test_l_arret_du_worker_marque_les_jobs_interrompus(jobs, monkeypatch, tmp_path):
+    """À l'arrêt du worker, tous les scripts sont arrêtés et les jobs sont "interrompu"."""
     monkeypatch.setattr(
-        worker, "lancer_patching_job",
+        worker, "lancer_entrainement_job",
         faux_lancement("import time; time.sleep(60)", tmp_path),
     )
+    premier = job_entrainement(jobs, gpu=0)
+    deuxieme = job_entrainement(jobs, gpu=1)
+    jobs_en_cours = []
+    lancer_tout(jobs, jobs_en_cours)
 
+    worker.arreter_tous_les_jobs(jobs_en_cours)
+
+    for job_id in (premier, deuxieme):
+        job = file_jobs.lire_job(jobs, job_id)
+        assert job["etat"] == file_jobs.INTERROMPU
+        with pytest.raises(ProcessLookupError):
+            os.kill(job["pid"], 0)
+
+
+def test_ctrl_c_dans_la_boucle_principale_arrete_les_jobs(jobs, monkeypatch):
+    """Ctrl+C arrive dans la boucle principale, qui demande l'arrêt des threads."""
     def ctrl_c(*arguments):
         raise KeyboardInterrupt
 
-    # On simule Ctrl+C au premier passage dans la boucle de surveillance
-    monkeypatch.setattr(worker, "arret_est_demande", ctrl_c)
-    job_id = job_patching(jobs)
+    monkeypatch.setattr(worker, "get_jobs_collection", lambda: jobs)
+    monkeypatch.setattr(worker, "demarrer_prochain_job", ctrl_c)
+    # On ne change pas la gestion des signaux du processus qui lance les tests
+    monkeypatch.setattr(worker.signal, "signal", lambda *arguments: None)
 
-    with pytest.raises(KeyboardInterrupt):
-        worker.traiter_un_job(jobs)
+    worker.main()
 
-    job = file_jobs.lire_job(jobs, job_id)
-    assert job["etat"] == file_jobs.INTERROMPU
-    with pytest.raises(ProcessLookupError):
-        os.kill(job["pid"], 0)
+    assert worker.arret_worker.is_set()
 
 
 # ---------------------------------------------------------------------------
@@ -388,7 +425,7 @@ def test_lancer_entrainement_job_csv_manquant_donne_un_job_en_erreur(jobs, monke
         gpu=0,
     )
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.ERREUR
@@ -435,8 +472,82 @@ def test_un_ancien_job_d_evaluation_en_attente_n_est_plus_execute(jobs):
         jobs, file_jobs.TYPE_EVALUATION, {"run_id": "run1", "etape": "seuil"}, cle="run1/seuil", gpu=0
     )
 
-    assert worker.traiter_un_job(jobs) is True
+    assert traiter_un_job(jobs) is True
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.ERREUR
     assert "inconnu" in job["message"]
+
+
+# ---------------------------------------------------------------------------
+# Plusieurs jobs en même temps
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def scripts_longs(monkeypatch, tmp_path):
+    """
+    Remplace les deux lancements par un script qui dort, et arrête tout à la
+    fin du test. Renvoie la liste des jobs en cours.
+    """
+    lancement = faux_lancement("import time; time.sleep(60)", tmp_path)
+    monkeypatch.setattr(worker, "lancer_entrainement_job", lancement)
+    monkeypatch.setattr(worker, "lancer_patching_job", lancement)
+    jobs_en_cours = []
+    yield jobs_en_cours
+    worker.arreter_tous_les_jobs(jobs_en_cours)
+
+
+def test_des_gpu_differents_tournent_en_meme_temps(jobs, scripts_longs):
+    identifiants = [job_entrainement(jobs, gpu=0), job_entrainement(jobs, gpu=1)]
+
+    lancer_tout(jobs, scripts_longs)
+
+    assert etats(jobs, identifiants) == [file_jobs.EN_COURS, file_jobs.EN_COURS]
+
+
+def test_un_gpu_occupe_fait_attendre_sans_bloquer_les_suivants(jobs, monkeypatch, scripts_longs):
+    monkeypatch.setattr(worker, "MAX_ENTRAINEMENTS", 4)
+    identifiants = [
+        job_entrainement(jobs, gpu=0),
+        job_entrainement(jobs, gpu=0),
+        job_entrainement(jobs, gpu=1),
+    ]
+
+    lancer_tout(jobs, scripts_longs)
+
+    assert etats(jobs, identifiants) == [
+        file_jobs.EN_COURS, file_jobs.EN_ATTENTE, file_jobs.EN_COURS
+    ]
+
+
+def test_le_maximum_d_entrainements_est_respecte(jobs, monkeypatch, scripts_longs):
+    monkeypatch.setattr(worker, "MAX_ENTRAINEMENTS", 2)
+    identifiants = [job_entrainement(jobs, gpu=numero) for numero in (0, 1, 2)]
+
+    lancer_tout(jobs, scripts_longs)
+
+    assert etats(jobs, identifiants) == [
+        file_jobs.EN_COURS, file_jobs.EN_COURS, file_jobs.EN_ATTENTE
+    ]
+
+
+def test_un_seul_patching_a_la_fois_en_parallele_d_un_entrainement(jobs, scripts_longs):
+    identifiants = [job_entrainement(jobs, gpu=0), job_patching(jobs), job_patching(jobs)]
+
+    lancer_tout(jobs, scripts_longs)
+
+    assert etats(jobs, identifiants) == [
+        file_jobs.EN_COURS, file_jobs.EN_COURS, file_jobs.EN_ATTENTE
+    ]
+
+
+def test_le_job_en_attente_demarre_quand_le_gpu_se_libere(jobs, scripts_longs):
+    premier = job_entrainement(jobs, gpu=0)
+    deuxieme = job_entrainement(jobs, gpu=0)
+    lancer_tout(jobs, scripts_longs)
+
+    file_jobs.demander_arret(jobs, premier)
+    scripts_longs[0]["thread"].join()
+    lancer_tout(jobs, scripts_longs)
+
+    assert etats(jobs, [premier, deuxieme]) == [file_jobs.ANNULE, file_jobs.EN_COURS]
