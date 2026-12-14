@@ -1,9 +1,9 @@
 """
 3c_reporting.py : reporting de l'espace administrateur.
 
-Tableau de bord du monitoring : les alertes, puis les calculs, les requêtes de
-l'API et les résultats des modèles. Chaque graphique est suivi d'un tableau qui
-donne les mêmes valeurs en texte (accessibilité).
+Tableau de bord du monitoring : les alertes, toujours visibles, puis trois
+onglets (calculs, API, modèles). Tout est affiché en chiffres et en tableaux de
+texte (accessibilité).
 
 Les métriques et les seuils d'alerte sont dans modules/monitoring.py.
 La page se rafraîchit toute seule.
@@ -19,21 +19,39 @@ from modules.comptes.auth import require_role
 from modules.config import MLFLOW_URL_PUBLIQUE
 from modules.journal_api import get_journal_collection
 from modules.jobs import TERMINE, get_jobs_collection
+from ui.apprentissage.etape4_lancement import tuile_mlflow
+from ui.apprentissage.styles import css_tuile_mlflow
 from ui.sidebar import SECTIONS_ADMIN, render_sidebar
 from ui.topnav import configurer_page, render_topnav
 
 # Délai (en secondes) entre deux rafraîchissements de la page
 INTERVALLE_RAFRAICHISSEMENT = 30
 
-# Nombre de lignes affichées dans les graphiques et les tableaux
+# Nombre maximum de lignes dans un tableau
 NB_LIGNES = 20
+
+# Au-delà de NB_LIGNES_SANS_DEFILEMENT lignes, le tableau a une hauteur fixe
+# (en pixels) et une barre de défilement
+NB_LIGNES_SANS_DEFILEMENT = 8
+HAUTEUR_TABLEAU = 350
 
 # Texte d'une case vide. Un simple "-" serait affiché comme une puce dans un tableau.
 INCONNU = "n.d."
 
-# Une seule couleur pour les barres. Le rouge de l'application n'est pas
-# utilisé : il ferait penser à une erreur.
-COULEUR_BARRES = "#2a78d6"
+# Texte affiché à la place de l'adresse de chaque route de l'API
+LIBELLES_ROUTES = {
+    "GET /evaluation/{run_id}": "Lire les résultats d'un modèle",
+    "POST /evaluation/{run_id}/{etape}": "Lancer le seuil ou le test",
+    "POST /evaluation/{run_id}/{etape}/arreter": "Arrêter le seuil ou le test",
+    "GET /evaluation/{run_id}/figure/{etape}": "Afficher une figure",
+    "GET /inference/cube/{run_id}/cubes": "Lister les cubes",
+    "POST /inference/cube/{run_id}": "Analyser un cube",
+    "POST /inference/cube/{run_id}/arreter": "Arrêter une analyse",
+    "GET /inference/cube/{run_id}/carte": "Afficher la carte d'un cube",
+}
+
+# Choix du filtre des calculs qui affiche tous les types
+TOUS = "Tous"
 
 LIBELLES_TYPES = {
     "patching": "Patching",
@@ -63,26 +81,17 @@ def texte_nombre(valeur, decimales=4):
     return f"{valeur:.{decimales}f}".replace(".", ",")
 
 
-def graphique_barres(titre, lignes, colonne_x, colonne_y, horizontal=False):
-    """
-    Affiche un titre et un graphique à barres, dans l'ordre des lignes données.
-
-    horizontal : barres couchées, pour que les noms longs restent lisibles.
-    """
-    st.markdown(f"**{titre}**")
-    st.bar_chart(
-        pd.DataFrame(lignes), x=colonne_x, y=colonne_y, color=COULEUR_BARRES, sort=False,
-        horizontal=horizontal,
-    )
-
-
 def tableau(lignes):
-    """Affiche un tableau en texte (lisible par un lecteur d'écran)."""
-    st.table(pd.DataFrame(lignes), hide_index=True)
+    """
+    Affiche un tableau en texte (lisible par un lecteur d'écran). Un long
+    tableau a une barre de défilement et ses titres restent visibles.
+    """
+    hauteur = HAUTEUR_TABLEAU if len(lignes) > NB_LIGNES_SANS_DEFILEMENT else "content"
+    st.table(pd.DataFrame(lignes), hide_index=True, height=hauteur)
 
 
 # ---------------------------------------------------------------------------
-# Les quatre parties de la page
+# Les parties de la page
 # ---------------------------------------------------------------------------
 
 def section_alertes(alertes):
@@ -110,15 +119,17 @@ def section_calculs(calculs):
     colonne_echecs.metric(f"Échecs sur les {len(finis)} derniers calculs finis", echecs, border=True)
     colonne_en_cours.metric("Calculs en cours", en_cours, border=True)
 
-    # Les plus anciens en premier dans le graphique, les plus récents dans le tableau
-    recents = calculs[:NB_LIGNES]
-    barres = [
-        {"Calcul": formater_date(c["date"]), "Durée (minutes)": round(c["duree_s"] / 60, 1)}
-        for c in reversed(recents)
-        if c["duree_s"] is not None
-    ]
-    if barres:
-        graphique_barres("Durée des derniers calculs", barres, "Calcul", "Durée (minutes)")
+    # Filtre par type de calcul
+    choix = st.segmented_control(
+        "Type de calcul", [TOUS, *LIBELLES_TYPES.values()], default=TOUS, key="reporting_type"
+    )
+    # Si aucun bouton n'est choisi (deuxième clic), on affiche tout
+    if choix and choix != TOUS:
+        calculs = [c for c in calculs if LIBELLES_TYPES.get(c["type"]) == choix]
+
+    if not calculs:
+        st.info("Aucun calcul de ce type.")
+        return
 
     tableau([
         {
@@ -128,11 +139,16 @@ def section_calculs(calculs):
             "État": LIBELLES_ETATS.get(c["etat"], c["etat"]),
             "Durée": INCONNU if c["duree_s"] is None else formater_duree(c["duree_s"]),
         }
-        for c in recents
+        for c in calculs[:NB_LIGNES]
     ])
 
 
-def section_api(requetes, resume, api_repond):
+def libelle_route(methode_et_route):
+    """Renvoie le texte lisible d'une route, ou la route elle-même si elle est inconnue."""
+    return LIBELLES_ROUTES.get(methode_et_route, methode_et_route)
+
+
+def section_api(requetes, resume, api_repond, noms):
     """Nombre de requêtes, erreurs et temps de réponse de l'API."""
     st.subheader("API d'inférence")
     st.caption(f"Requêtes des {monitoring.PERIODE_HEURES} dernières heures.")
@@ -154,34 +170,46 @@ def section_api(requetes, resume, api_repond):
         "Temps de réponse médian", f"{resume['latence_mediane_ms']:.0f} ms", border=True
     )
 
-    routes = monitoring.resumer_par_route(requetes)
-    # Les noms des routes sont trop longs pour le graphique : on les numérote,
-    # et le tableau donne le nom qui correspond à chaque numéro
-    graphique_barres(
-        "Temps de réponse médian par route (numéros du tableau)",
-        [
-            {"Route": f"Route {i}", "Millisecondes": r["latence_mediane_ms"]}
-            for i, r in enumerate(routes, start=1)
-        ],
-        "Route",
-        "Millisecondes",
-        horizontal=True,
-    )
+    st.markdown("**Dernières erreurs internes**")
+    erreurs = monitoring.dernieres_erreurs(requetes)
+    if erreurs:
+        tableau([
+            {
+                "Date": formater_date(e["date"]),
+                "Action": libelle_route(f"{e['methode']} {e['route']}"),
+                "Utilisateur": e.get("utilisateur") or INCONNU,
+                "Modèle": (
+                    monitoring.nom_modele(noms, e["run_id"]) if e.get("run_id") else INCONNU
+                ),
+                "Code": e["statut"],
+            }
+            for e in erreurs
+        ])
+    else:
+        st.success("Aucune erreur interne sur la période.", icon=":material/check_circle:")
+
+    st.markdown("**Détail par action**")
     tableau([
         {
-            "N°": i,
-            "Route": r["route"],
+            "Action": libelle_route(r["route"]),
             "Requêtes": r["nombre"],
             "Erreurs": r["erreurs"],
             "Refus": r["refus"],
             "Médiane (ms)": f"{r['latence_mediane_ms']:.0f}",
             "Maximum (ms)": r["latence_max_ms"],
         }
-        for i, r in enumerate(routes, start=1)
+        for r in monitoring.resumer_par_route(requetes)
     ])
 
 
-def section_anomalies(analyses):
+def texte_ecart(ecart):
+    """Renvoie l'écart avec l'habitude en points, par exemple "+12 points"."""
+    if ecart is None:
+        return INCONNU
+    return f"{ecart * 100:+.0f} points"
+
+
+def section_anomalies(analyses, noms):
     """Taux de patches anormaux des cubes analysés avec un modèle."""
     st.subheader("Patches anormaux par cube")
     st.caption(
@@ -199,50 +227,45 @@ def section_anomalies(analyses):
             modeles.append(analyse["run_id"])
 
     run_id = st.selectbox(
-        "Modèle", modeles, format_func=lambda identifiant: identifiant[:8], key="reporting_modele"
+        "Modèle (date d'entraînement, modèle, dataset, format, utilisateur)",
+        modeles,
+        format_func=lambda identifiant: monitoring.nom_modele(noms, identifiant),
+        key="reporting_modele",
     )
-    choisies = [a for a in analyses if a["run_id"] == run_id][-NB_LIGNES:]
+    # La plus récente en premier, comme dans les autres tableaux
+    choisies = [a for a in reversed(analyses) if a["run_id"] == run_id][:NB_LIGNES]
 
-    graphique_barres(
-        "Part des patches anormaux, du cube le plus ancien au plus récent",
-        [
-            {
-                "Cube": f"{i}. {a['cube']}",
-                "Patches anormaux (%)": round(a["taux"] * 100, 1),
-            }
-            for i, a in enumerate(choisies, start=1)
-        ],
-        "Cube",
-        "Patches anormaux (%)",
-        horizontal=True,
-    )
     tableau([
         {
-            "N°": i,
             "Date": formater_date(a["date"]),
-            "Utilisateur": a["utilisateur"] or INCONNU,
+            "Analysé par": a["utilisateur"] or INCONNU,
             "Dataset": a["dataset"],
             "Cube": a["cube"],
-            "Split": a["split"],
+            "Jeu": a["split"],
             "Anormaux": f"{a['nb_anormaux']} sur {a['nb_patches']}",
             "Taux": f"{texte_nombre(a['taux'] * 100, 1)} %",
+            "Écart avec l'habitude": texte_ecart(a["ecart"]),
             "F1": texte_nombre(a["f1"]),
             "AUC": texte_nombre(a["auc"]),
         }
-        for i, a in enumerate(choisies, start=1)
+        for a in choisies
     ])
     st.caption(
-        "F1 et AUC : seulement pour les cubes qui ont un masque annoté "
-        "(n.d. : non disponible)."
+        f"Écart : différence avec les cubes précédents du même modèle (il en faut "
+        f"{monitoring.NB_CUBES_PRECEDENTS_MIN} au moins). F1 et AUC : seulement pour les cubes "
+        "qui ont un masque annoté. n.d. : non disponible."
     )
 
 
-def section_evaluations(evaluations):
+def section_evaluations(evaluations, noms):
     """AUC et F1 des derniers calculs du seuil et du test."""
     st.subheader("Performance des modèles (seuil et test)")
 
     # Le détail de chaque modèle (courbes, figures) reste dans MLflow
-    st.link_button("Ouvrir MLflow", MLFLOW_URL_PUBLIQUE, icon=":material/open_in_new:")
+    st.html(css_tuile_mlflow())
+    colonne_tuile, _ = st.columns([1, 2])
+    with colonne_tuile:
+        tuile_mlflow(MLFLOW_URL_PUBLIQUE)
 
     if not evaluations:
         st.info("Aucune évaluation pour le moment.")
@@ -250,15 +273,13 @@ def section_evaluations(evaluations):
     tableau([
         {
             "Date": formater_date(e["date"]),
-            "Utilisateur": e["utilisateur"] or INCONNU,
-            "Modèle": (e["run_id"] or INCONNU)[:8],
+            "Modèle": monitoring.nom_modele(noms, e["run_id"]),
             "Étape": "Seuil (val)" if e["etape"] == "seuil" else "Test",
             "F1": texte_nombre(e["f1"]),
             "AUC": texte_nombre(e["auc"]),
         }
         for e in evaluations[:NB_LIGNES]
     ])
-
 
 # ---------------------------------------------------------------------------
 # Page
@@ -277,13 +298,19 @@ def tableau_de_bord():
     resume = monitoring.resumer_requetes(requetes)
     analyses = monitoring.lire_analyses_cubes(jobs)
     evaluations = monitoring.lire_evaluations(jobs)
+    noms = monitoring.noms_modeles(jobs)
     api_repond = api_disponible()
 
     section_alertes(monitoring.calculer_alertes(calculs, resume, analyses, api_repond))
-    section_calculs(calculs)
-    section_api(requetes, resume, api_repond)
-    section_anomalies(analyses)
-    section_evaluations(evaluations)
+
+    onglet_calculs, onglet_api, onglet_modeles = st.tabs(["Calculs", "API", "Modèles"])
+    with onglet_calculs:
+        section_calculs(calculs)
+    with onglet_api:
+        section_api(requetes, resume, api_repond, noms)
+    with onglet_modeles:
+        section_anomalies(analyses, noms)
+        section_evaluations(evaluations, noms)
 
 
 configurer_page("Espace Admin")
