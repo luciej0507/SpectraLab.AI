@@ -19,7 +19,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 ALGORITHME = "HS256"
@@ -58,7 +58,10 @@ def creer_token(utilisateur: str, duree_minutes: int = DUREE_MINUTES) -> str:
     return jwt.encode(contenu, lire_cle(), algorithm=ALGORITHME)
 
 
-def utilisateur_courant(identifiants: HTTPAuthorizationCredentials = Depends(securite)) -> str:
+def utilisateur_courant(
+    request: Request,
+    identifiants: HTTPAuthorizationCredentials = Depends(securite),
+) -> str:
     """
     Vérifie le jeton de la demande et renvoie le nom de l'utilisateur.
 
@@ -77,4 +80,7 @@ def utilisateur_courant(identifiants: HTTPAuthorizationCredentials = Depends(sec
     utilisateur = contenu.get("sub")
     if not utilisateur:
         raise HTTPException(status_code=401, detail="Jeton invalide.")
+
+    # Gardé avec la requête, pour le journal des requêtes (voir main.py)
+    request.state.utilisateur = utilisateur
     return utilisateur
