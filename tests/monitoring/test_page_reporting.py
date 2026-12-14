@@ -44,7 +44,7 @@ def test_admin_voit_les_alertes():
     page = ouvrir_page("admin")
     assert not page.exception
     assert page.title[0].value == "Reporting"
-    assert page.warning[0].value == "L'API ne répond pas."
+    assert page.warning[0].value.startswith("L'API ne répond pas.")
 
 
 def test_utilisateur_refuse():

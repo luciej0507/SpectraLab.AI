@@ -28,6 +28,7 @@ from modules.jobs import (
     EXECUTEUR_API,
     INTERROMPU,
     TERMINE,
+    TYPE_ENTRAINEMENT,
     TYPE_EVALUATION,
     TYPE_INFERENCE_CUBE,
     get_jobs_collection,
@@ -104,6 +105,45 @@ def derniers_calculs_finis(calculs):
 
 
 # ---------------------------------------------------------------------------
+# Noms lisibles des modèles
+# ---------------------------------------------------------------------------
+
+def noms_modeles(jobs):
+    """
+    Renvoie un nom lisible pour chaque modèle : {run_id: nom}, par exemple
+    "02/12/2026 10:32 | Fastflow | avoine | w1_h100_sl1_sc80 | alice".
+
+    Le nom est construit à partir du job d'entraînement : son status.json
+    contient le run_id du modèle.
+    """
+    noms = {}
+    for job in lister_jobs(jobs, TYPE_ENTRAINEMENT, limite=LIMITE_JOBS):
+        if not job.get("dossier"):
+            continue
+        statut = lire_json(Path(job["dossier"]) / "status.json") or {}
+        run_id = statut.get("run_id")
+        if not run_id:
+            continue
+        parametres = job.get("parametres", {})
+        config = parametres.get("config", {})
+        noms[run_id] = " | ".join([
+            formater_date(job.get("demarre_le") or job.get("cree_le")),
+            config.get("modele", "modèle"),
+            Path(parametres.get("dataset", "")).name or "dataset inconnu",
+            config.get("format_patches", "format inconnu"),
+            job.get("utilisateur") or "utilisateur inconnu",
+        ])
+    return noms
+
+
+def nom_modele(noms, run_id):
+    """Renvoie le nom lisible d'un modèle, ou le début du run_id s'il est inconnu."""
+    if run_id in noms:
+        return noms[run_id]
+    return f"Modèle inconnu ({str(run_id)[:8]})"
+
+
+# ---------------------------------------------------------------------------
 # Requêtes de l'API (collection "journal_api")
 # ---------------------------------------------------------------------------
 
@@ -145,6 +185,13 @@ def resumer_par_route(requetes):
     return sorted(lignes, key=lambda ligne: ligne["nombre"], reverse=True)
 
 
+def dernieres_erreurs(requetes, limite=10):
+    """Renvoie les dernières erreurs internes (codes 500 et plus), la plus récente en premier."""
+    erreurs = [r for r in requetes if r["statut"] >= 500]
+    erreurs.sort(key=lambda r: r["date"], reverse=True)
+    return erreurs[:limite]
+
+
 # ---------------------------------------------------------------------------
 # Résultats des calculs (fichiers status.json)
 # ---------------------------------------------------------------------------
@@ -160,6 +207,18 @@ def lire_resultat(job):
     if statut.get("state") != "done":
         return None
     return statut.get("resultat")
+
+
+def nom_dataset(parametres):
+    """
+    Renvoie le nom du dataset d'une analyse de cube.
+
+    Les anciennes analyses n'indiquent pas de dataset : le script prend alors
+    celui du modèle.
+    """
+    if not parametres.get("dataset"):
+        return "dataset du modèle"
+    return chemin_relatif(DATASETS_PATH, parametres["dataset"])
 
 
 def lire_analyses_cubes(jobs):
@@ -178,7 +237,7 @@ def lire_analyses_cubes(jobs):
             "date": en_utc(job.get("cree_le")),
             "utilisateur": job.get("utilisateur"),
             "run_id": parametres.get("run_id"),
-            "dataset": chemin_relatif(DATASETS_PATH, parametres.get("dataset", "-")),
+            "dataset": nom_dataset(parametres),
             "split": parametres.get("split"),
             "cube": parametres.get("nom_cube"),
             "nb_patches": resultat["nb_patches"],
@@ -187,7 +246,26 @@ def lire_analyses_cubes(jobs):
             "f1": metriques.get("f1"),
             "auc": metriques.get("auc"),
         })
+    ajouter_ecarts(analyses)
     return analyses
+
+
+def ajouter_ecarts(analyses):
+    """
+    Ajoute à chaque analyse son "ecart" avec l'habitude : son taux d'anomalies
+    moins la médiane des cubes précédents du même modèle.
+
+    L'écart vaut None s'il n'y a pas assez de cubes précédents pour comparer.
+    Les analyses doivent être dans l'ordre des dates.
+    """
+    taux_precedents = {}
+    for analyse in analyses:
+        precedents = taux_precedents.setdefault(analyse["run_id"], [])
+        if len(precedents) >= NB_CUBES_PRECEDENTS_MIN:
+            analyse["ecart"] = analyse["taux"] - median(precedents)
+        else:
+            analyse["ecart"] = None
+        precedents.append(analyse["taux"])
 
 
 def lire_evaluations(jobs):
@@ -221,7 +299,10 @@ def alerte_echecs(calculs):
     echecs = sum(1 for c in finis if c["etat"] != TERMINE)
     if echecs <= NB_ECHECS_MAX:
         return []
-    return [f"Trop d'échecs : {echecs} sur les {len(finis)} derniers calculs finis."]
+    return [
+        f"Trop d'échecs : {echecs} sur les {len(finis)} derniers calculs finis. "
+        "À faire : dans l'onglet Calculs, repérer les erreurs et lire leur journal."
+    ]
 
 
 def alerte_durees(calculs):
@@ -234,7 +315,8 @@ def alerte_durees(calculs):
     maximum = max(c["duree_s"] for c in longs) / 60
     return [
         f"Calculs trop longs : {len(longs)} de plus de {DUREE_MAX_CALCUL_MIN} minutes "
-        f"(le plus long : {maximum:.0f} minutes)."
+        f"(le plus long : {maximum:.0f} minutes). "
+        "À faire : vérifier la charge du serveur."
     ]
 
 
@@ -245,7 +327,8 @@ def alerte_erreurs_api(resume):
     return [
         f"Erreurs de l'API : {resume['erreurs']} erreurs internes sur "
         f"{resume['nombre']} requêtes ({resume['taux_erreur'] * 100:.0f} %) "
-        f"depuis {PERIODE_HEURES} heures."
+        f"depuis {PERIODE_HEURES} heures. "
+        "À faire : lire le journal de l'API (docker compose logs api)."
     ]
 
 
@@ -274,7 +357,8 @@ def alertes_anomalies(analyses):
             f"Taux d'anomalies inhabituel, à vérifier : {derniere['taux'] * 100:.0f} % pour le cube "
             f"{derniere['cube']} (dataset {derniere['dataset']}, analysé le "
             f"{formater_date(derniere['date'])}), contre {habituel * 100:.0f} % d'habitude avec ce modèle. "
-            "La cause peut être le cube et pas le modèle."
+            "La cause peut être le cube et pas le modèle. "
+            "À faire : regarder la carte de ce cube dans la page Inférence."
         )
     return messages
 
@@ -283,7 +367,9 @@ def calculer_alertes(calculs, resume_api, analyses, api_repond):
     """Renvoie la liste de tous les messages d'alerte (liste vide si tout va bien)."""
     messages = []
     if not api_repond:
-        messages.append("L'API ne répond pas.")
+        messages.append(
+            "L'API ne répond pas. À faire : vérifier son container (docker compose ps)."
+        )
     messages += alerte_echecs(calculs)
     messages += alerte_durees(calculs)
     messages += alerte_erreurs_api(resume_api)

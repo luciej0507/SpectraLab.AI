@@ -85,7 +85,7 @@ Un cube qui a servi à l'entraînement donne des résultats trop favorables. La 
 
 ## 3. Alertes
 
-Les alertes sont des messages en haut de la page Reporting.
+Les alertes sont des messages en haut de la page Reporting. Chacune se termine par une indication « À faire ».
 
 | Alerte | Condition | Que faire |
 |---|---|---|
@@ -107,20 +107,23 @@ Les seuils sont des **valeurs de départ**, choisies sans historique d'utilisati
 | Streamlit | L'interface existe, avec sa gestion des rôles. | Prometheus et Grafana : deux services de plus à installer et à maintenir, pour peu d'utilisateurs. |
 | MLflow | Il enregistre déjà les modèles et leurs métriques. | Recopier les courbes dans Streamlit : travail en double. |
 
-L'accessibilité a compté dans le choix : Streamlit affiche des alertes en texte et des tableaux à côté des graphiques, dans la même interface que l'application. L'équipe technique dispose aussi d'un résumé en texte en ligne de commande.
+L'accessibilité a compté dans le choix, pour l'administrateur, l'équipe technique et le tuteur : Streamlit affiche des alertes et des tableaux en texte, dans la même interface que l'application. L'équipe technique dispose aussi d'un résumé en texte en ligne de commande.
 
 ### Affichage
 
-Chaque élément de la page répond à une question de l'administrateur.
+Les alertes restent visibles en haut. Le reste est réparti en trois onglets : Calculs, API et Modèles. Chaque élément répond à une question de l'administrateur.
 
 | Élément | Question |
 |---|---|
 | Alertes, en haut | Dois-je agir ? |
 | Échecs et durées | Les calculs aboutissent-ils en un temps raisonnable ? |
 | État et requêtes de l'API | Le service répond-il ? |
+| Dernières erreurs internes | Que s'est-il passé, et pour qui ? |
 | Temps de réponse | Est-il lent ? La médiane est peu sensible à une requête exceptionnelle. |
-| Taux d'anomalies par cube | Le comportement du modèle change-t-il ? |
+| Taux d'anomalies et écart avec l'habitude | Le comportement du modèle change-t-il ? |
 | AUC et F1 | Que vaut le modèle ? |
+
+La page ne contient pas de graphique : les tableaux donnaient déjà les mêmes valeurs, et la page est plus courte sans eux. Les modèles sont désignés par leur date d'entraînement, leur type, leur dataset, leur format de patches et leur auteur.
 
 La page est réservée à l'administrateur : elle regroupe l'activité de tous les utilisateurs. Chaque utilisateur suit ses propres calculs dans les pages existantes.
 
@@ -133,6 +136,7 @@ La page est réservée à l'administrateur : elle regroupe l'activité de tous l
 | Distribution des scores par cube | Plus fine que le taux d'anomalies, mais plus difficile à interpréter. |
 | Dérive des données d'entrée (spectres) | Demande une référence et des calculs supplémentaires. |
 | Temps de réponse au 95e centile | Peu parlant avec peu de requêtes. |
+| Graphiques d'évolution | Retirés : peu lisibles avec peu de données. À reconsidérer quand l'historique sera long. |
 | Alertes par courriel | Demande un serveur d'envoi. |
 | Choix de la période, export CSV | Confort, à ajouter si le besoin apparaît. |
 
@@ -142,18 +146,18 @@ Référentiel : WCAG 2.2 niveau AA et RGAA 4.1.2.
 
 Ce qui est fait :
 
-- chaque graphique est suivi d'un tableau qui donne les valeurs en texte ;
+- toutes les valeurs sont données dans des tableaux en texte ;
 - les alertes et l'état de l'API sont écrits en toutes lettres, avec une icône : la couleur n'est pas le seul signal ;
-- les graphiques n'utilisent qu'une couleur, avec des axes nommés ;
-- les barres sont couchées et numérotées quand les noms sont longs ;
+- les longs tableaux défilent et gardent leurs titres visibles ;
+- un volet « Comment lire cette page » explique les termes ;
+- le logo MLflow a un texte alternatif ;
 - la restitution est dans la même interface que le reste de l'application.
 
 Limites :
 
-- la page n'a pas été essayée avec un lecteur d'écran ;
-- les contrastes des textes gris et des graphiques n'ont pas été mesurés ;
-- la page se met à jour seule toutes les 30 secondes et il n'y a pas de bouton pour mettre cette mise à jour en pause ;
-- les dates des graphiques sont écrites verticalement : le tableau les donne en lecture normale.
+- la page n'a pas été essayée avec un lecteur d'écran, ni au clavier seul (onglets, défilement des tableaux) ;
+- les contrastes des textes gris n'ont pas été mesurés ;
+- la page se met à jour seule toutes les 30 secondes et il n'y a pas de bouton pour mettre cette mise à jour en pause.
 
 ## 6. Installation et configuration
 
@@ -186,8 +190,8 @@ docker compose exec mongo mongosh NOM_BASE --eval "db.journal_api.dropIndex('dat
 
 1. Se connecter avec un compte administrateur.
 2. Ouvrir **Reporting** dans le menu.
-3. Lire les alertes, puis les sections concernées.
-4. Pour le détail d'un modèle, cliquer sur **Ouvrir MLflow**.
+3. Lire les alertes, puis l'onglet concerné. Dans **Calculs**, les boutons filtrent par type.
+4. Pour le détail d'un modèle, dans l'onglet **Modèles**, cliquer sur la tuile **MLflow**. La redirection de port doit être active (voir le README, « Ouvrir MLflow »).
 
 Résumé en ligne de commande, sans ouvrir la page :
 
@@ -217,7 +221,7 @@ python -m pytest -q tests/monitoring tests/inference_api/test_journal_api.py
 
 | Fichier | Ce qui est vérifié |
 |---|---|
-| `tests/monitoring/test_monitoring.py` | Seuils des alertes, calcul des métriques, lecture des résultats. |
+| `tests/monitoring/test_monitoring.py` | Seuils des alertes, calcul des métriques et des écarts, noms des modèles, lecture des résultats. |
 | `tests/monitoring/test_page_reporting.py` | Accès de l'administrateur, refus d'un compte utilisateur. |
 | `tests/inference_api/test_journal_api.py` | Contenu du journal, absence du jeton, panne du journal. |
 
@@ -238,17 +242,9 @@ Suppression de la base de test :
 docker compose exec mongo mongosh monitoring_test --eval "db.dropDatabase()"
 ```
 
-**Résultat de l'essai sur le serveur (14/12/2026) : réussi.** Les 4 alertes attendues sont apparues.
+Toute modification du monitoring est essayée dans `monitoring_test` avant d'être utilisée.
 
-Sortie du script de données de test :
-
-```
-Base « monitoring_test » remplie.
-Calculs ajoutés : 9
-Requêtes ajoutées : 40
-```
-
-Sortie de `python -m modules.monitoring` sur cette base :
+**Résultat de l'essai sur le serveur (14/12/2026) : réussi.** Les 4 alertes attendues sont apparues (essai fait avant l'ajout des indications « À faire ») :
 
 ```
 Calculs lus : 9
@@ -262,11 +258,7 @@ Alertes : 4
  - Taux d'anomalies inhabituel, à vérifier : 55 % pour le cube cube_test_4 (dataset dataset_factice, analysé le 13/12/2026 19:57), contre 11 % d'habitude avec ce modèle. La cause peut être le cube et pas le modèle.
 ```
 
-Les 2 demandes refusées et le calcul arrêté par l'utilisateur ne sont pas comptés comme des pannes.
-
 Cet essai ne passe pas par l'API : il valide la lecture, les calculs et les alertes. L'enregistrement réel des requêtes a été vérifié à part, en consultant la collection `journal_api` après usage de l'application.
-
-Toute modification du monitoring est essayée dans monitoring_test avant d'être utilisée.
 
 ## 9. Données enregistrées et confidentialité
 
@@ -284,6 +276,7 @@ Chaque ligne de `journal_api` contient : la date, la méthode, la route, le nom 
 - Si l'API est arrêtée, les requêtes perdues ne sont pas comptées : seule l'alerte « L'API ne répond pas » le signale.
 - La page lit au plus 200 jobs et affiche 20 lignes par tableau.
 - Les résultats viennent des fichiers `status.json` : si un dossier de calcul est supprimé, le résultat disparaît de la page.
+- Le nom d'un modèle vient de son job d'entraînement. Sans ce job, la page affiche « Modèle inconnu » et le début du `run_id`.
 - Une analyse répétée du même cube compte à chaque fois dans la médiane.
 - Une alerte sur les anomalies reste affichée jusqu'à l'analyse d'un nouveau cube avec le même modèle.
 - Les journaux de l'application Streamlit et du worker ne sont pas suivis par cette page.
