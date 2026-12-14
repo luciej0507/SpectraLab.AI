@@ -54,7 +54,7 @@ Le suivi a deux niveaux : **la page Reporting** donne la vue d'ensemble et les a
 | Métrique | Définition | Interprétation |
 |---|---|---|
 | AUC | Capacité à donner un score plus élevé aux patches anormaux qu'aux normaux. De 0 à 1. | 1 : séparation parfaite. 0,5 : pas mieux que le hasard. Elle ne dépend pas du seuil. |
-| F1 | Combine la précision (part des alertes justes) et le rappel (part des anomalies trouvées). De 0 à 1. | Dépend du seuil choisi. Un F1 faible avec une AUC élevée suggère un seuil mal placé. |
+| F1 | Combine la précision (part des alertes justes) et le rappel (part des anomalies trouvées). De 0 à 1. | Dépend du seuil choisi. Il dépend aussi de la proportion d'anomalies : sur un test, un F1 faible avec une AUC élevée peut venir d'un seuil mal adapté ou d'anomalies très rares. |
 
 Ces valeurs viennent du calcul du seuil (CSV val) et du test (CSV test). **Elles ne changent pas avec le temps** tant qu'on ne relance pas un calcul : elles ne détectent donc pas une dérive.
 
@@ -79,7 +79,7 @@ Ces valeurs viennent du calcul du seuil (CSV val) et du test (CSV test). **Elles
 | Métrique | Définition | Interprétation |
 |---|---|---|
 | Taux de patches anormaux | Patches déclarés anormaux divisés par le nombre de patches du cube. | Un taux qui change **ne prouve pas** que le modèle se dégrade : le cube peut être différent (plus d'anomalies réelles, autre dataset, autre acquisition). |
-| F1 et AUC d'un cube | Seulement si le cube a un masque annoté. | Ils aident à trancher : un taux élevé avec un bon F1 indique un cube réellement différent. Un F1 en baisse indique que le modèle se trompe sur ce cube. |
+| F1 et AUC d'un cube | Seulement si le cube a un masque annoté. | Ils aident à trancher : un taux élevé avec un bon F1 indique un cube réellement différent. Un F1 en baisse invite à regarder la carte : il peut venir d'erreurs du modèle ou d'un cube avec très peu d'anomalies. |
 
 Un cube qui a servi à l'entraînement donne des résultats trop favorables. La page Reporting ne le signale pas.
 
@@ -106,6 +106,8 @@ Les seuils sont des **valeurs de départ**, choisies sans historique d'utilisati
 | MongoDB | Déjà utilisée par l'application : aucun service à ajouter. | Fichier de journal : plus difficile à filtrer. |
 | Streamlit | L'interface existe, avec sa gestion des rôles. | Prometheus et Grafana : deux services de plus à installer et à maintenir, pour peu d'utilisateurs. |
 | MLflow | Il enregistre déjà les modèles et leurs métriques. | Recopier les courbes dans Streamlit : travail en double. |
+
+L'accessibilité a compté dans le choix : Streamlit affiche des alertes en texte et des tableaux à côté des graphiques, dans la même interface que l'application. L'équipe technique dispose aussi d'un résumé en texte en ligne de commande.
 
 ### Affichage
 
@@ -193,6 +195,16 @@ Résumé en ligne de commande, sans ouvrir la page :
 docker compose exec streamlit python -m modules.monitoring
 ```
 
+### Amélioration itérative du modèle
+
+Le monitoring ne réentraîne rien tout seul. Il sert à décider quand agir.
+
+1. Repérer : une alerte ou un résultat inhabituel sur la page Reporting.
+2. Comprendre : comparer les cubes, regarder la carte et, s'il y a un masque, le F1.
+3. Agir, si le modèle est en cause : compléter le dataset, refaire le patching et l'entraînement, puis recalculer le seuil et le test.
+4. Comparer : dans MLflow, comparer l'ancien et le nouveau modèle sur les mêmes données de test.
+5. Choisir le modèle à utiliser, puis continuer à le surveiller.
+
 ## 8. Tests et environnement de test
 
 ### Tests automatiques
@@ -253,6 +265,8 @@ Alertes : 4
 Les 2 demandes refusées et le calcul arrêté par l'utilisateur ne sont pas comptés comme des pannes.
 
 Cet essai ne passe pas par l'API : il valide la lecture, les calculs et les alertes. L'enregistrement réel des requêtes a été vérifié à part, en consultant la collection `journal_api` après usage de l'application.
+
+Toute modification du monitoring est essayée dans monitoring_test avant d'être utilisée.
 
 ## 9. Données enregistrées et confidentialité
 
