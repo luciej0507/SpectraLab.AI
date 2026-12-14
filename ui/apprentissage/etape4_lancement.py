@@ -23,6 +23,7 @@ from modules.apprentissage.etape_lancement_suivi import (
     blocs_recapitulatif,
     etat_du_run,
     lire_etat_gpus,
+    lire_gpus_occupes,
     url_mlflow,
 )
 from modules.apprentissage.gestion_entrainement import (
@@ -135,19 +136,26 @@ def etat_gpu(pourcentage):
     return ETATS_GPU[-1][1:]
 
 
-def gpu_recommande(gpus):
-    """Renvoie l'indice du GPU le moins utilisé (None s'il n'y a qu'un seul GPU)."""
+def gpu_recommande(gpus, occupes=()):
+    """
+    Renvoie l'indice du GPU le moins utilisé (None s'il n'y a qu'un seul GPU).
+
+    Les GPU de la liste "occupes" (un entraînement y tourne déjà) ne sont
+    recommandés que s'ils sont tous occupés.
+    """
     if len(gpus) < 2:
         return None
-    moins_charge = min(gpus, key=lambda g: (g["utilisation"], g["memoire_utilisee"]))
+    libres = [g for g in gpus if g["index"] not in occupes]
+    moins_charge = min(libres or gpus, key=lambda g: (g["utilisation"], g["memoire_utilisee"]))
     return moins_charge["index"]
 
-def html_carte_gpu(gpu, recommande, suivi=False):
+def html_carte_gpu(gpu, recommande, suivi=False, occupe=False):
     """
     Construit le HTML d'une carte GPU : nom, état, donut d'utilisation, barre de mémoire.
 
     Si suivi vaut True (carte affichée pendant un entraînement), le libellé
     "Libre / Modéré / Chargé" est masqué et la carte indique "Cet entraînement".
+    Si occupe vaut True, la carte indique qu'un entraînement tourne déjà dessus.
     """
     utilisation = gpu["utilisation"]
     libelle, couleur_texte, couleur = etat_gpu(utilisation)
@@ -165,6 +173,8 @@ def html_carte_gpu(gpu, recommande, suivi=False):
         # Espace insécable quand le GPU n'est pas recommandé : toutes les cartes
         # gardent ainsi la même hauteur
         texte_reco = "Recommandé" if recommande else "&nbsp;"
+        if occupe:
+            texte_reco = "Entraînement en cours"
         badge_etat = (
             f'<span class="gpu-etat" style="--t:{couleur_texte}; --c:{couleur}">{libelle}</span>'
         )
@@ -199,13 +209,15 @@ def choisir_gpu(index):
     st.session_state[CLE_GPU] = index
 
 
-def carte_gpu(gpu, choisi, recommande):
+def carte_gpu(gpu, choisi, recommande, occupe=False):
     """Affiche une carte GPU avec son bouton de sélection."""
     index = gpu["index"]
     # La clé du conteneur donne la classe CSS de la carte (bordure rouge si choisie)
     cle = f"gpu-choisie-{index}" if choisi else f"gpu-carte-{index}"
     with st.container(key=cle):
-        st.markdown(html_carte_gpu(gpu, recommande), unsafe_allow_html=True)
+        st.markdown(
+            html_carte_gpu(gpu, recommande, occupe=occupe), unsafe_allow_html=True
+        )
         st.button(
             "Sélectionné" if choisi else "Choisir",
             key=f"gpu_bouton_{index}",
@@ -267,7 +279,8 @@ def section_serveur(situation="lancement_entrainement", action="l'entraînement"
     st.markdown("**Choix du GPU**")
 
     # Si aucun GPU valide n'est choisi, on prend le GPU recommandé (ou le premier)
-    recommande = gpu_recommande(gpus)
+    occupes = lire_gpus_occupes()
+    recommande = gpu_recommande(gpus, occupes)
     indices = [g["index"] for g in gpus]
     if st.session_state.get(CLE_GPU) not in indices:
         st.session_state[CLE_GPU] = recommande if recommande is not None else indices[0]
@@ -278,11 +291,21 @@ def section_serveur(situation="lancement_entrainement", action="l'entraînement"
         lot = gpus[debut:debut + GPU_PAR_LIGNE]
         for colonne, gpu in zip(st.columns(GPU_PAR_LIGNE), lot):
             with colonne:
-                carte_gpu(gpu, gpu["index"] == choisi, gpu["index"] == recommande)
+                carte_gpu(
+                    gpu,
+                    gpu["index"] == choisi,
+                    gpu["index"] == recommande,
+                    occupe=gpu["index"] in occupes,
+                )
 
     # Avertissement si le GPU choisi est déjà très utilisé
     utilisation = next(g["utilisation"] for g in gpus if g["index"] == choisi)
-    if utilisation >= SEUIL_CHARGE:
+    if choisi in occupes:
+        st.info(
+            f"Un entraînement tourne déjà sur le GPU {choisi} : {action} "
+            "sera mis en attente jusqu'à ce que ce GPU soit libre."
+        )
+    elif utilisation >= SEUIL_CHARGE:
         st.warning(
             f"Le GPU {choisi} est déjà utilisé à {utilisation} % : "
             f"{action} risque d'être lent ou de manquer de mémoire."
@@ -435,10 +458,17 @@ def entete(run, etat_run):
 def messages_etat(run, etat_run, actif):
     """Affiche les messages utiles : attente, démarrage, arrêt, erreur, service arrêté."""
     if run["en_attente"]:
-        st.info(
-            "En attente de démarrage : la demande est enregistrée, "
-            "l'entraînement démarrera dès que le service de calcul sera libre."
-        )
+        if run["gpu"] in lire_gpus_occupes():
+            st.info(
+                f"En attente : le GPU {run['gpu']} est occupé par un autre "
+                "entraînement. Le vôtre démarrera dès qu'il sera libre. Pour "
+                "changer de GPU, arrêtez cette demande puis relancez."
+            )
+        else:
+            st.info(
+                "En attente de démarrage : la demande est enregistrée, "
+                "l'entraînement démarrera dès que le service de calcul pourra le lancer."
+            )
     elif etat_run == "demarrage":
         st.info("Démarrage : chargement des bibliothèques, des données et du modèle...")
     elif etat_run == "arrete":

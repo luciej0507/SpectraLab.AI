@@ -369,3 +369,16 @@ def test_le_worker_ne_marque_pas_les_calculs_de_l_api(jobs):
     assert file_jobs.marquer_interrompus(jobs, executeur=file_jobs.EXECUTEUR_API) == 1
     assert jobs.find_one({"_id": de_l_api})["etat"] == file_jobs.INTERROMPU
 
+
+def test_reserver_ignore_les_gpu_occupes_et_les_types_exclus(jobs):
+    """Un job qui ne peut pas démarrer reste en attente, sans bloquer les autres."""
+    occupe = file_jobs.creer_job(jobs, file_jobs.TYPE_ENTRAINEMENT, {}, gpu=0)
+    patching = file_jobs.creer_job(jobs, file_jobs.TYPE_PATCHING, {})
+
+    job = file_jobs.reserver_prochain_job(jobs, gpus_occupes=[0])
+    assert job["_id"] == patching
+
+    assert file_jobs.reserver_prochain_job(
+        jobs, types_exclus=[file_jobs.TYPE_ENTRAINEMENT]
+    ) is None
+    assert file_jobs.reserver_prochain_job(jobs)["_id"] == occupe
