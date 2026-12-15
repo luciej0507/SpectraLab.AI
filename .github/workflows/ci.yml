@@ -50,6 +50,48 @@ jobs:
           name: rapport-couverture
           path: coverage.xml
 
+  # Troisième job : tests du modèle (patching, entraînement), qui ont besoin
+  # de torch. Il installe la version CPU (sans GPU, bien plus légère) et lance
+  # toute la suite de tests : ceux qui exigent torch sont ignorés dans le job
+  # "tests" et s'exécutent ici.
+  tests-modele:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1) Télécharge le code du dépôt sur la machine
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      # 2) Installe Python 3.12 avec un cache pip (les paquets torch sont
+      #    gros : le cache évite de les télécharger à chaque exécution)
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            requirements-ci-ml.txt
+
+      # 3) Installe les dépendances de test et la pile ML en version CPU
+      - name: Installer les dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-ci-ml.txt
+
+      # 4) Lance toute la suite de tests, avec la couverture
+      - name: Lancer les tests
+        run: python -m pytest -q --cov=modules --cov-report=term --cov-report=xml
+
+      # 5) Garde le rapport de couverture téléchargeable depuis GitHub
+      - name: Publier le rapport de couverture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-couverture-modele
+          path: coverage.xml
+
   # Deuxième job : vérifie que les images Docker se construisent.
   # Il tourne en parallèle du job "tests".
   docker:
