@@ -147,7 +147,9 @@ def main():
 
         # --- GPU : un seul est visible (choisi par l'application) ---
         accelerator = "gpu" if torch.cuda.is_available() else "cpu"
-        devices = [0]
+        # Sur GPU : le seul GPU visible, numéroté 0 (liste). Sur processeur,
+        # Lightning veut un nombre de processus : 1 (une liste serait refusée).
+        devices = [0] if accelerator == "gpu" else 1
 
         # --- MLflow : un seul run, ouvert avant l'entraînement ---
         # Ce run est utilisé à la fois par Lightning (métriques, hyperparamètres)
