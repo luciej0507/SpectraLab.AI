@@ -1,11 +1,11 @@
 # Documentation de la chaîne d'intégration continue (CI)
 
 Projet : application SpectraVision (LabISEN, imagerie hyperspectrale).
-Dernière mise à jour : 30/11/2026.
+Dernière mise à jour : 15/12/2026.
 
 ## 1. Objectif
 
-La chaîne d'intégration continue vérifie automatiquement, à chaque modification du code, que les tests passent et que les images Docker de l'application et de MLflow se construisent. Elle s'exécute sur une machine vierge fournie par GitHub, sans fichier `.env`, sans les datasets du serveur, sans base MongoDB réelle et sans GPU. Un test qui réussit dans ces conditions ne dépend donc pas de la machine du développeur.
+La chaîne d'intégration continue vérifie automatiquement, à chaque modification du code, que les tests passent (y compris ceux du modèle : patching, entrée et sortie du modèle, exécutés sur processeur) et que les images Docker de l'application et de MLflow se construisent. Elle s'exécute sur une machine vierge fournie par GitHub, sans fichier `.env`, sans les datasets du serveur, sans base MongoDB réelle et sans GPU. Un test qui réussit dans ces conditions ne dépend donc pas de la machine du développeur.
 
 ## 2. Outils et justification
 
@@ -15,11 +15,12 @@ La chaîne d'intégration continue vérifie automatiquement, à chaque modificat
 | pytest | Lance les tests automatisés du dossier `tests/` |
 | pytest-cov | Mesure la couverture du code du dossier `modules/` |
 | mongomock | Remplace MongoDB par une base factice en mémoire pendant les tests |
+| PyTorch (version CPU), anomalib, lightning, mlflow | Exécutent le patching et les tests d'entrée et de sortie du modèle (job `tests-modele`) |
 | Docker Compose | Valide `docker-compose.yml` et construit les images (job `docker`) |
 
 Justification du choix de GitHub Actions : le code du projet est déjà hébergé sur GitHub. La chaîne est donc intégrée au dépôt sans service externe à installer, à configurer ni à payer, et son résultat s'affiche directement sur les commits et les pull requests.
 
-Les dépendances de machine learning (`requirements-ml.txt` : torch, anomalib, mlflow) ne sont pas installées en CI. Elles sont lourdes et inutiles pour les tests actuels, qui portent sur le code applicatif.
+Les dépendances de machine learning ne sont pas installées dans le job `tests`, qui reste rapide : les tests qui en ont besoin y sont ignorés. Elles sont installées dans un job séparé, `tests-modele`, en version CPU (`requirements-ci-ml.txt`, mêmes versions que `requirements-ml.txt` du serveur GPU). La version CPU évite de télécharger CUDA, plusieurs Go inutiles sans GPU.
 
 ## 3. Fichier de configuration
 
@@ -37,7 +38,7 @@ Aucun filtre n'est appliqué : la chaîne se lance même si les tests n'ont pas 
 
 ## 5. Étapes de la chaîne
 
-Le travail est réparti en deux jobs indépendants, qui tournent en parallèle sur une machine `ubuntu-latest` : `tests` et `docker`. Dans chaque job, les étapes sont exécutées dans l'ordre. Si l'une échoue, le job s'arrête et est signalé en échec.
+Le travail est réparti en trois jobs indépendants, qui tournent en parallèle sur une machine `ubuntu-latest` : `tests`, `tests-modele` et `docker`. Dans chaque job, les étapes sont exécutées dans l'ordre. Si l'une échoue, le job s'arrête et est signalé en échec.
 
 ### Job `tests`
 
@@ -49,7 +50,21 @@ Le travail est réparti en deux jobs indépendants, qui tournent en parallèle s
 | 4 | Lancer les tests | Exécute `python -m pytest -q --cov=modules --cov-report=term --cov-report=xml` |
 | 5 | Publier le rapport de couverture | Enregistre `coverage.xml` comme fichier téléchargeable, même si les tests ont échoué (`actions/upload-artifact`) |
 
-Le job `tests` dure environ 40 secondes.
+Le job `tests` dure environ 1 minute (1 min 6 s mesurée le 15/12/2026).
+
+### Job `tests-modele`
+
+Il exécute toute la suite de tests avec torch installé : les tests du patching (`tests/patching/`) et de l'entrée et de la sortie du modèle (`tests/modele/`), ignorés dans le job `tests`, s'y exécutent. Ils sont décrits dans `docs/strategie_tests.md`.
+
+| N° | Étape | Description |
+|---|---|---|
+| 1 | Récupérer le code | Télécharge le dépôt sur la machine (`actions/checkout`) |
+| 2 | Installer Python | Installe Python 3.12, avec un cache pip qui évite de re-télécharger torch à chaque exécution |
+| 3 | Installer les dépendances | Met à jour pip, puis installe `requirements-ci-ml.txt` (torch et torchvision en version CPU, anomalib, lightning, mlflow, et `requirements-dev.txt`) |
+| 4 | Lancer les tests | Exécute `python -m pytest -q --cov=modules --cov-report=term --cov-report=xml` |
+| 5 | Publier le rapport de couverture | Enregistre `coverage.xml` sous le nom `rapport-couverture-modele`, même si les tests ont échoué |
+
+Ce job dure environ 2 min 30 (2 min 27 s mesurée le 15/12/2026, à remesurer avec les derniers tests). Aucun entraînement n'est lancé : les tests du modèle construisent un petit modèle sur processeur, sans téléchargement de poids. Ils ne dépendent ni d'un GPU ni du réseau, à part l'installation des paquets.
 
 ### Job `docker`
 
@@ -69,7 +84,8 @@ Aucune installation n'est nécessaire côté GitHub : la chaîne fonctionne dès
 Fichiers de dépendances :
 
 - `requirements.txt` : dépendances de l'application ;
-- `requirements-dev.txt` : inclut `requirements.txt`, puis ajoute `pytest`, `pytest-cov` et `mongomock`.
+- `requirements-dev.txt` : inclut `requirements.txt`, puis ajoute `pytest`, `pytest-cov` et `mongomock` ;
+- `requirements-ci-ml.txt` : inclut `requirements-dev.txt`, puis ajoute torch et torchvision en version CPU, anomalib, lightning et mlflow. Il garde les mêmes versions que `requirements-ml.txt` : en cas de mise à jour de l'un, mettre à jour l'autre.
 
 Aucun secret n'est nécessaire à la CI. Les tests doivent rester indépendants du fichier `.env` : par exemple, les tests des datasets travaillent dans des dossiers temporaires (fixture `disque`, basée sur `tmp_path`) et ne lisent jamais `DATASETS_PATH`, et les tests de `modules/config.py` ignorent le `.env`.
 
@@ -97,12 +113,21 @@ mv .env.bak .env
 
 Si cette procédure réussit, la CI réussit presque toujours.
 
+Pour exécuter aussi les tests du modèle en local (patching, entrée et sortie du modèle), installer en plus la pile ML. Sur une machine sans GPU :
+
+```
+pip install -r requirements-ci-ml.txt
+python -m pytest -q --cov=modules
+```
+
+Sur le serveur GPU, `requirements-ml.txt` suffit. Sans torch, les tests du modèle sont affichés comme ignorés (`s`) et non comme échoués.
+
 ## 8. Consulter le résultat
 
 1. Ouvrir le dépôt sur GitHub, onglet **Actions**.
-2. Cliquer sur l'exécution voulue, puis sur le job `tests` ou `docker`.
+2. Cliquer sur l'exécution voulue, puis sur le job `tests`, `tests-modele` ou `docker`.
 3. Chaque étape affiche son état (réussie ou en échec) et ses messages détaillés.
-4. Le rapport `rapport-couverture` est téléchargeable en bas de la page de l'exécution.
+4. Les rapports `rapport-couverture` (job `tests`) et `rapport-couverture-modele` (job `tests-modele`) sont téléchargeables en bas de la page de l'exécution. Le second est le plus complet : il compte aussi le patching.
 
 Un état est aussi affiché à côté de chaque commit et en bas de chaque pull request.
 
@@ -111,7 +136,7 @@ Un état est aussi affiché à côté de chaque commit et en bas de chaque pull 
 La branche `main` est protégée par les règles suivantes :
 
 - toute modification passe par une pull request (pas de push direct) ;
-- le contrôle `tests` doit être réussi pour pouvoir fusionner ;
+- les contrôles `tests` et `tests-modele` doivent être réussis pour pouvoir fusionner ;
 - la règle s'applique aussi aux administrateurs du dépôt.
 
 Le contrôle `docker` peut être ajouté de la même façon aux contrôles obligatoires, une fois qu'il a tourné au moins une fois sur le dépôt.
@@ -127,10 +152,13 @@ Le contrôle `docker` peut être ajouté de la même façon aux contrôles oblig
 | Le contrôle `tests` n'apparaît pas dans la protection de branche | La CI n'a jamais tourné | Pousser un commit, attendre la fin de l'exécution, puis revenir au réglage |
 | Le job `docker` échoue à l'étape `docker compose config` | Variable obligatoire absente de `.env.example`, ou erreur de syntaxe dans `docker-compose.yml` | Compléter `.env.example` ou corriger le compose, puis le tester en local avec `docker compose config --quiet` |
 | Le job `docker` échoue à l'étape de construction | Paquet introuvable ou erreur dans un `Dockerfile` | Lire le message de l'étape, puis reproduire en local avec `docker compose build streamlit mlflow` |
+| Le job `tests-modele` échoue à l'étape d'installation (`No matching distribution found for torch`) | Version de torch en version CPU introuvable sur l'index de PyTorch | Vérifier les versions de `requirements-ci-ml.txt` ; elles doivent exister en version CPU |
+| Les tests du patching ou du modèle sont ignorés (`s`) | torch n'est pas installé : c'est normal dans le job `tests` | Les lancer avec `requirements-ci-ml.txt` installé, ou lire le job `tests-modele` |
 
 ## 11. Limites connues et évolutions prévues
 
-- La couverture de `modules/` était d'environ 51 % lors de la première mise en place. Le code d'apprentissage (patching, entraînement, serveur) n'est pas encore testé : il fait l'objet de la compétence C12.
+- La couverture de `modules/` était d'environ 51 % lors de la première mise en place ; elle est d'environ 80 % depuis les tests du modèle (compétence C12, voir `docs/strategie_tests.md`). Les scripts d'entraînement ne sont pas exécutés par les tests (l'entraînement est facultatif pour C12).
+- Les tests du modèle vérifient son entrée et sa sortie sur des données artificielles, pas la qualité d'un modèle réel.
 - La chaîne ne contient pas encore de contrôle de qualité de code (`ruff`) ni d'analyse de sécurité des dépendances (`pip-audit`, `bandit`). Ils seront ajoutés dans une prochaine version.
 - La chaîne vérifie seulement que les images `streamlit` et `mlflow` se construisent. Elle ne construit pas l'image du worker et ne publie aucune image : la livraison continue de l'application fait l'objet d'un document séparé (compétence C19).
 
