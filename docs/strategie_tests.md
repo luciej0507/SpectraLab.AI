@@ -1,0 +1,107 @@
+# Stratégie de test du modèle
+
+Projet : application SpectraVision (LabISEN, imagerie hyperspectrale).
+Compétence visée : C12, tests automatisés du modèle d'IA.
+Dernière mise à jour : 15/12/2026.
+
+## 1. Objectif
+
+Ce document liste les cas testés automatiquement sur la chaîne du modèle (données, préparation, entrée et sortie du modèle, évaluation, validation), explique pourquoi ils ont été choisis et indique ce qui n'est pas testé, avec la raison.
+
+Le but est qu'une modification du code qui casse la chaîne soit détectée à chaque push par la chaîne d'intégration continue (voir `docs/ci.md`), avant d'atteindre le serveur d'entraînement.
+
+## 2. Principes retenus
+
+| Principe | Conséquence |
+|---|---|
+| Peu de tests, ciblés et faciles à expliquer | Un test par risque important, pas de test pour atteindre un chiffre de couverture |
+| Un test de cas normal et un test de cas d'erreur courant par étape | Par exemple : le patching réussit, et un cube plus petit que la fenêtre donne une erreur claire |
+| Aucun GPU, aucun fichier `.env`, aucun vrai dataset | Les tests fabriquent un mini dataset artificiel dans un dossier temporaire, supprimé à la fin |
+| Mêmes versions de bibliothèques que sur le serveur | Le job `tests-modele` installe torch, anomalib, lightning et mlflow aux versions de `requirements-ml.txt`, en version CPU |
+| On teste les bords du modèle, pas son entraînement | L'entraînement est facultatif dans la compétence : on vérifie ce qui entre dans le modèle (les patches) et ce qui en sort (les scores) |
+
+## 3. Cas à tester
+
+Chaque ligne indique la partie visée, le périmètre, l'outil et le critère de réussite. Tous les tests utilisent `pytest`.
+
+| N° | Étape de la chaîne | Partie visée et périmètre | Critère de réussite | Fichier de test |
+|---|---|---|---|---|
+| 1 | Règles de validation des datasets | `modules/datasets/stats.py` : arborescence Train, Test et Val, un cube = un `.bil` et un `.hdr`, masque et photo RGB présents, détection de l'ancienne structure | Chaque règle détecte le problème (fichier manquant, split vide ou absent) et le dataset conforme est déclaré « Complet » | `tests/datasets/test_stats.py` |
+| 2 | Dépôt d'un dataset | `modules/datasets/upload.py` : envoi d'une archive zip | Les fichiers sont écrits au bon endroit ; un zip dangereux ou une coupure sont refusés proprement | `tests/datasets/test_upload.py` |
+| 3 | Choix du format de patching | `modules/versions_patching.py` et lecture d'un format saisi par l'utilisateur | Les versions déjà préparées sont bien listées ; un format plus grand que les cubes est signalé comme erreur ; un nom de format invalide est refusé | `tests/datasets/test_versions_patching.py`, `tests/datasets/test_format_personnalise.py` |
+| 4 | Préparation des données : patching | `modules/apprentissage/patching/data_utils.py` : découpage des cubes HSI et RGB, fichiers de patches, CSV du dataloader, fichier de suivi | Sur un cube de 8 lignes et 10 colonnes, le format `w4_h5_sl4_sc5` donne 4 patches de la bonne taille, avec le bon label pour chacun ; les fichiers et les 5 CSV de fractions existent ; un cube plus petit que la fenêtre donne l'erreur « Aucun patch produit », notée dans le suivi | `tests/patching/test_data_utils.py` |
+| 5 | Lancement et suivi des jobs | `modules/jobs.py`, `gestion_entrainement.py`, `worker.py` avec des processus factices | Un job est mis en file, démarré, suivi, annulé ou noté en erreur selon le cas ; les droits sur le dataset sont vérifiés | `tests/jobs/` |
+| 6 | Entrée du modèle | `modules/apprentissage/entrainement/dataloader_patches.py` : lecture d'un patch du disque et préparation pour le modèle | Un patch devient une image `(3, bandes, colonnes)` en `float32`, avec des valeurs entre 0 et 1 ; un patch dont toutes les valeurs sont égales ne provoque pas de division par zéro | `tests/modele/test_entree_sortie_modele.py` |
+| 7 | Sortie du modèle | Modèle FastFlow construit avec les hyperparamètres du projet (sans entraînement), alimenté par les images de l'étape 6 | Pour 5 images, la sortie est un score par image (forme `(5, 1)`), tous finis (ni NaN ni infini) | `tests/modele/test_entree_sortie_modele.py` |
+| 8 | Calcul du seuil | `evaluation/seuil.py` et l'étape « seuil » de `evaluer_mlflow.py` | Le seuil donne le meilleur F1 ; un seuil qui déclare tout anormal est signalé ; l'erreur est notée si le calcul échoue | `tests/evaluation/test_seuil.py`, `tests/evaluation/test_evaluer_mlflow.py` |
+| 9 | Calcul des métriques | `evaluation/metriques.py` et l'étape « test » de `evaluer_mlflow.py` | Accuracy, F1 et AUC sont exacts sur des cas calculés à la main et identiques à scikit-learn quand il est installé ; une seule classe présente est refusée | `tests/evaluation/test_metriques.py`, `tests/evaluation/test_evaluer_mlflow.py` |
+| 10 | Validation du modèle | `evaluation/validation.py` : règle d'acceptation du modèle | Un modèle qui sépare bien (AUC de 1) est accepté ; un modèle sans pouvoir de séparation (AUC de 0,5) est refusé avec un message clair ; le minimum exact est accepté, une valeur juste en dessous ou absente est refusée | `tests/evaluation/test_validation.py` |
+
+## 4. Règle d'acceptation d'un modèle
+
+Un modèle est accepté si son AUC sur le jeu de test est d'au moins **0,80**. L'AUC mesure la capacité du modèle à donner un score plus haut aux patches anormaux qu'aux patches normaux : 1,0 signifie une séparation parfaite, 0,5 signifie aucun pouvoir de séparation (hasard).
+
+Le minimum de 0,80 est un point de départ : le modèle de référence du projet obtient environ 0,93 sur le test, ce qui laisse une marge. La valeur est une constante unique (`AUC_MINIMALE` dans `validation.py`) et peut être ajustée avec le tuteur.
+
+La règle n'est pas appliquée sur le mini dataset des tests. Après une époque sur des données artificielles, l'AUC ne signifie rien. La règle est testée avec des scores choisis, et sera appliquée à un vrai modèle par la livraison continue du modèle (compétence C13).
+
+## 5. Ce qui n'est pas testé, et pourquoi
+
+| Élément | Raison |
+|---|---|
+| Pages et composants Streamlit (`pages/`, `ui/`) | Ce sont des éléments d'interface, relevant du développement de l'application (compétence C17), et non du modèle |
+| Comptes et authentification | Même raison : relèvent de C17 |
+| Figures de l'évaluation (`figures.py`) | Le rendu est vérifié à l'œil ; un test ne contrôlerait que l'absence d'erreur |
+| Inférence sur un cube (`inference_cube.py`) | Hors du périmètre du modèle décidé pour C12. Elle a été validée de bout en bout avec le script `valider_cube.py` (scores identiques à ceux du test MLflow) |
+| Entraînement du modèle (`fastflow_mlflow.py`) | Facultatif dans la compétence. Il dure des heures sur GPU et son résultat est suivi dans MLflow ; la CI vérifie ce qui entre dans le modèle et ce qui en sort |
+| Qualité d'un modèle sur les vrais datasets | Il faut un GPU et les datasets du serveur, absents de la CI. Elle est mesurée sur le serveur et suivie dans MLflow |
+| Performance et charge | Non demandées par la compétence ; l'entraînement réel dure des heures |
+
+## 6. Environnement de test
+
+Les tests s'exécutent sans GPU, sans fichier `.env`, sans serveur MongoDB ni MLflow, et sans les datasets du serveur :
+
+- MongoDB est remplacé par `mongomock`, une base factice en mémoire ;
+- les datasets sont de petits fichiers fabriqués dans un dossier temporaire (fixture `tmp_path` de pytest) ;
+- le modèle de test est construit avec `pre_trained=False` : aucun poids n'est téléchargé, les tests ne dépendent pas du réseau.
+
+La chaîne d'intégration continue exécute deux jobs de tests, décrits dans `docs/ci.md` :
+
+| Job | Dépendances | Tests exécutés |
+|---|---|---|
+| `tests` | `requirements-dev.txt` (sans torch) | Tous les tests qui n'ont pas besoin de torch ; les tests du modèle sont ignorés |
+| `tests-modele` | `requirements-ci-ml.txt` (torch en version CPU, anomalib, lightning, mlflow) | Toute la suite, dont le patching et l'entrée et la sortie du modèle |
+
+Un test qui a besoin de torch commence par `pytest.importorskip("torch")` : il s'ignore tout seul quand torch n'est pas installé, et il s'exécute dès qu'il l'est. Les deux jobs doivent être réussis pour fusionner dans `main`.
+
+## 7. Exécution et couverture
+
+Lancer toute la suite (avec les dépendances de `requirements-ci-ml.txt` pour inclure le modèle) :
+
+```
+python -m pytest -q --cov=modules --cov-report=term
+```
+
+Lancer un seul fichier, avec le détail de chaque test et sa durée :
+
+```
+python -m pytest -v --durations=0 tests/modele/test_entree_sortie_modele.py
+```
+
+La couverture est mesurée par `pytest-cov` sur le dossier `modules/`. L'objectif est de rester **au moins à 70 %**. Elle est d'environ 80 % au 15/12/2026, contre 51 % à la première mise en place de la CI. Le rapport est téléchargeable à chaque exécution de la CI.
+
+La couverture est un indicateur de suivi, pas le but : elle ne dit pas si les bons cas sont testés, c'est le rôle du tableau de la section 3. Les fichiers d'entraînement (`fastflow_mlflow.py`, `hsi_datamodule.py`) ne sont pas exécutés par les tests, volontairement.
+
+## 8. Limites connues et évolutions
+
+- L'entraînement n'est pas testé automatiquement : un bug dans le script (par exemple un mauvais réglage du matériel, déjà rencontré sur processeur) ne serait détecté que lors d'un entraînement réel. Un test de fumée sur un mini dataset peut être ajouté si la livraison continue du modèle (compétence C13) lance un entraînement dans la CI.
+- Le modèle testé est construit directement, pas rechargé depuis MLflow. Le chargement du modèle enregistré est vérifié à la main sur le serveur (script `valider_cube.py`).
+- Le patching, l'entrée et la sortie du modèle sont testés séparément. Aucun test ne les enchaîne : si leur format d'échange changeait des deux côtés de façon incompatible, seul un essai sur le serveur le montrerait.
+- La cohérence des dimensions entre le masque et le cube n'est pas vérifiée par les règles de validation des datasets. Un contrôle pourrait être ajouté dans `stats.py` si le besoin apparaît.
+- Le patching RGB refuse un masque de mauvaise taille ; le patching HSI ne le contrôle pas.
+- La règle d'acceptation du modèle (`validation.py`) n'est pas encore appelée par une chaîne automatique. Elle le sera par le workflow de livraison continue du modèle (compétence C13).
+- Les tests n'essaient pas les poids pré-entraînés du backbone (`pre_trained=True`), qui exigent un téléchargement.
+
+## 9. Accessibilité du document
+
+Ce document est rédigé en Markdown avec une hiérarchie de titres, des tableaux simples (une ligne d'en-tête, pas de cellules fusionnées) et aucune information transmise par la couleur seule. Il ne contient pas d'image. Il peut être converti en HTML ou en PDF balisé.
