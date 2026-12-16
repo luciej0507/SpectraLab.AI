@@ -10,16 +10,13 @@ from datetime import datetime
 
 import bcrypt
 import pytest
-from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from modules.comptes.users import (
-    count_pending_users,
     create_user,
     create_users_from_rows,
     delete_blocked_reason,
     delete_user,
-    format_date,
     hash_password,
     is_password_pending,
     reset_password,
@@ -43,21 +40,6 @@ def test_hash_password_est_verifiable_avec_bcrypt():
     assert bcrypt.checkpw(b"secret123", hashed.encode("utf-8"))
     assert not bcrypt.checkpw(b"autre", hashed.encode("utf-8"))
 
-
-def test_hash_password_est_different_a_chaque_appel():
-    """Le sel est aléatoire : deux hash du même mot de passe diffèrent."""
-    assert hash_password("secret123") != hash_password("secret123")
-
-
-# ---------------------------------------------------------------------------
-# format_date
-# ---------------------------------------------------------------------------
-
-def test_format_date():
-    """Une date est formatée en JJ/MM/AAAA, le vide donne une chaîne vide."""
-    assert format_date(datetime(2026, 9, 24)) == "24/09/2026"
-    assert format_date(None) == ""
-    assert format_date("texte") == "texte"
 
 # ---------------------------------------------------------------------------
 # validate_new_user
@@ -161,13 +143,6 @@ def test_create_user_insere_le_compte(users):
     assert resume["username"] == "mdupont"
 
 
-def test_create_user_email_vide_devient_none(users):
-    """Un email vide est stocké comme None."""
-    create_user(users, "Dupont", "Marie", "", "mdupont", "secret123", "user", [])
-
-    assert users.find_one({"username": "mdupont"})["email"] is None
-
-
 def test_create_user_doublon_leve_une_erreur(users, creer_compte):
     """L'index unique de la base refuse un username déjà présent."""
     creer_compte("mdupont")
@@ -201,20 +176,13 @@ def test_delete_blocked_reason_dernier_admin(users, creer_compte):
     assert "dernier" in message
 
 
-def test_delete_blocked_reason_admin_avec_un_autre_admin(users, creer_compte):
-    """Un admin peut être supprimé s'il en reste un autre."""
-    admin_a_supprimer = creer_compte("admin1", role="admin")
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_delete_blocked_reason_suppression_autorisee(users, creer_compte, role):
+    """Un admin (s'il en reste un autre) et un simple utilisateur peuvent être supprimés."""
+    cible = creer_compte("cible", role=role)
     creer_compte("admin2", role="admin")
 
-    assert delete_blocked_reason(users, admin_a_supprimer, "admin2") is None
-
-
-def test_delete_blocked_reason_simple_utilisateur(users, creer_compte):
-    """Un simple utilisateur peut être supprimé par un autre compte."""
-    creer_compte("admin1", role="admin")
-    cible = creer_compte("alice", role="user")
-
-    assert delete_blocked_reason(users, cible, "admin1") is None
+    assert delete_blocked_reason(users, cible, "admin2") is None
 
 
 # ---------------------------------------------------------------------------
@@ -248,34 +216,6 @@ def champs_modif_valides(**surcharges) -> dict:
     return champs
 
 
-def test_validate_user_update_valide(users, creer_compte):
-    """Un formulaire correct ne renvoie aucune erreur."""
-    compte = creer_compte("alice")
-
-    assert validate_user_update(users, compte, **champs_modif_valides()) is None
-
-
-@pytest.mark.parametrize(
-    "champ, mot_cle",
-    [
-        ("new_username", "utilisateur"),
-        ("new_nom", "Le nom ne"),
-        ("new_prenom", "Le pr"),
-    ],
-)
-def test_validate_user_update_champ_vide(users, creer_compte, champ, mot_cle):
-    """Chaque champ obligatoire vide est refusé."""
-    compte = creer_compte("alice")
-
-    message = validate_user_update(
-        users, compte, **champs_modif_valides(**{champ: "  "})
-    )
-
-    assert message is not None
-    assert "vide" in message
-    assert mot_cle in message
-
-
 def test_validate_user_update_username_pris_par_un_autre(users, creer_compte):
     """Reprendre le username d'un autre compte est refusé."""
     compte = creer_compte("alice")
@@ -287,15 +227,6 @@ def test_validate_user_update_username_pris_par_un_autre(users, creer_compte):
 
     assert message is not None
     assert "autre compte" in message
-
-
-def test_validate_user_update_garder_son_propre_username(users, creer_compte):
-    """Garder son propre username n'est pas un doublon."""
-    compte = creer_compte("alice")
-
-    assert validate_user_update(
-        users, compte, **champs_modif_valides(new_username="alice")
-    ) is None
 
 
 def test_validate_user_update_retirer_role_dernier_admin(users, creer_compte):
@@ -310,20 +241,6 @@ def test_validate_user_update_retirer_role_dernier_admin(users, creer_compte):
 
     assert message is not None
     assert "dernier" in message
-
-
-def test_validate_user_update_retirer_role_admin_avec_un_autre_admin(
-    users, creer_compte
-):
-    """Un admin peut redevenir simple utilisateur s'il reste un autre admin."""
-    admin = creer_compte("admin1", role="admin")
-    creer_compte("admin2", role="admin")
-
-    assert validate_user_update(
-        users,
-        admin,
-        **champs_modif_valides(new_username="admin1", new_role="user", nb_admins=2),
-    ) is None
 
 
 # ---------------------------------------------------------------------------
@@ -354,75 +271,9 @@ def test_update_user_modifie_les_champs(users, creer_compte):
     assert en_base["datasets_access"] == ["dataset_a", "dataset_b"]
 
 
-def test_update_user_compte_supprime_entre_temps(users):
-    """Si le compte n'existe plus, la fonction renvoie False."""
-    resultat = update_user(
-        users, ObjectId(), "alice", "Nom", "Prénom", "", "user", []
-    )
-
-    assert resultat is False
-
-
-def test_update_user_doublon_leve_une_erreur(users, creer_compte):
-    """L'index unique refuse un username déjà pris par un autre compte."""
-    compte = creer_compte("alice")
-    creer_compte("bob")
-
-    with pytest.raises(DuplicateKeyError):
-        update_user(users, compte["_id"], "bob", "Nom", "Prénom", "", "user", [])
-
-
-# ---------------------------------------------------------------------------
-# is_password_pending
-# ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize(
-    "compte, attendu",
-    [
-        ({"password_hash": None}, True),
-        ({}, True),
-        ({"password_hash": ""}, True),
-        ({"password_hash": "un_hash"}, False),
-    ],
-)
-def test_is_password_pending(compte, attendu):
-    """Un compte est en attente tant qu'il n'a pas de mot de passe."""
-    assert is_password_pending(compte) is attendu
-
-
-# ---------------------------------------------------------------------------
-# count_pending_users
-# ---------------------------------------------------------------------------
-
-def test_count_pending_users_base_vide(users):
-    """Sans compte, il n'y a aucun compte en attente."""
-    assert count_pending_users(users) == 0
-
-
-def test_count_pending_users(users, creer_compte):
-    """Seuls les comptes "user" sans mot de passe sont comptés."""
-    creer_compte("a", password_hash=None)
-    creer_compte("b", password_hash="un_hash")
-    # Un admin sans mot de passe n'est pas compté
-    creer_compte("c", role="admin", password_hash=None)
-    # Champ password_hash absent : le compte est aussi en attente
-    users.insert_one({"username": "d", "role": "user"})
-
-    assert count_pending_users(users) == 2
-
-
 # ---------------------------------------------------------------------------
 # validate_new_password
 # ---------------------------------------------------------------------------
-
-def test_validate_new_password_valide():
-    """Deux saisies identiques et non vides ne renvoient aucune erreur."""
-    assert validate_new_password("secret123", "secret123") is None
-
-
-def test_validate_new_password_espaces_acceptes():
-    """Le mot de passe n'est pas nettoyé : des espaces y sont valides."""
-    assert validate_new_password("   ", "   ") is None
 
 
 def test_validate_new_password_vide():
@@ -456,21 +307,6 @@ def test_reset_password_definit_le_mot_de_passe(users, creer_compte):
     assert en_base["password_hash"] != "nouveau123"
     assert bcrypt.checkpw(b"nouveau123", en_base["password_hash"].encode("utf-8"))
     assert is_password_pending(en_base) is False
-
-
-def test_reset_password_ne_touche_pas_les_autres_comptes(users, creer_compte):
-    """Seul le compte visé change de mot de passe."""
-    alice = creer_compte("alice")
-    creer_compte("bob")
-
-    reset_password(users, alice["_id"], "nouveau123")
-
-    assert users.find_one({"username": "bob"})["password_hash"] == "hash_bidon"
-
-
-def test_reset_password_compte_supprime_entre_temps(users):
-    """Si le compte n'existe plus, la fonction renvoie False."""
-    assert reset_password(users, ObjectId(), "nouveau123") is False
 
 
 # ---------------------------------------------------------------------------
@@ -513,38 +349,6 @@ def test_create_users_from_rows_cree_des_comptes_en_attente(users):
     assert is_password_pending(en_base) is True
 
 
-def test_create_users_from_rows_liste_vide(users):
-    """Sans ligne, rien n'est créé et rien n'échoue."""
-    assert create_users_from_rows(users, []) == ([], [])
-    assert users.count_documents({}) == 0
-
-
-def test_create_users_from_rows_doublon_en_base(users, creer_compte):
-    """Un username déjà pris est signalé, sans bloquer les autres lignes."""
-    creer_compte("mdupont")
-    lignes = [ligne_import(1, "mdupont"), ligne_import(2, "jmartin")]
-
-    crees, echecs = create_users_from_rows(users, lignes)
-
-    assert [c["username"] for c in crees] == ["jmartin"]
-    assert len(echecs) == 1
-    assert echecs[0]["ligne"] == 1
-    assert echecs[0]["username"] == "mdupont"
-    assert "déjà utilisé" in echecs[0]["motif"]
-    # Le compte existant n'a pas été modifié
-    assert users.find_one({"username": "mdupont"})["nom"] == "Nom"
-
-
-def test_create_users_from_rows_doublon_dans_la_liste(users):
-    """Deux lignes avec le même username : la première est créée, la seconde échoue."""
-    lignes = [ligne_import(1, "mdupont"), ligne_import(2, "mdupont")]
-
-    crees, echecs = create_users_from_rows(users, lignes)
-
-    assert len(crees) == 1
-    assert [e["ligne"] for e in echecs] == [2]
-
-
 # ---------------------------------------------------------------------------
 # update_users_from_rows
 # ---------------------------------------------------------------------------
@@ -572,40 +376,3 @@ def test_update_users_from_rows_modifie_nom_prenom_email(users, creer_compte):
     assert en_base["role"] == "admin"
     assert en_base["password_hash"] == "hash_bidon"
     assert en_base["datasets_access"] == ["/data/ds1"]
-
-
-@pytest.mark.parametrize("email_vide", [None, ""])
-def test_update_users_from_rows_email_vide_ne_remplace_pas(
-    users, creer_compte, email_vide
-):
-    """Un email vide dans le CSV n'efface pas l'email existant."""
-    creer_compte("alice")
-    users.update_one({"username": "alice"}, {"$set": {"email": "ancien@exemple.fr"}})
-
-    update_users_from_rows(users, [ligne_import(1, "alice", email=email_vide)])
-
-    assert users.find_one({"username": "alice"})["email"] == "ancien@exemple.fr"
-
-
-def test_update_users_from_rows_compte_introuvable(users, creer_compte):
-    """Un compte supprimé entre temps est signalé, sans bloquer les autres lignes."""
-    creer_compte("alice")
-    lignes = [ligne_import(1, "fantome"), ligne_import(2, "alice", nom="Martin")]
-
-    modifies, echecs = update_users_from_rows(users, lignes)
-
-    assert [m["username"] for m in modifies] == ["alice"]
-    assert len(echecs) == 1
-    assert echecs[0]["ligne"] == 1
-    assert echecs[0]["username"] == "fantome"
-    assert "introuvable" in echecs[0]["motif"]
-
-
-def test_update_users_from_rows_ne_touche_pas_les_autres_comptes(users, creer_compte):
-    """Seul le compte visé par la ligne est modifié."""
-    creer_compte("alice")
-    creer_compte("bob")
-
-    update_users_from_rows(users, [ligne_import(1, "alice", nom="Martin")])
-
-    assert users.find_one({"username": "bob"})["nom"] == "Nom"

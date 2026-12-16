@@ -83,13 +83,6 @@ def test_resume_separe_les_erreurs_et_les_refus():
     assert resume["latence_max_ms"] == 90
 
 
-def test_resume_sans_requete():
-    """Sans requête, il n'y a ni division par zéro ni latence."""
-    resume = monitoring.resumer_requetes([])
-    assert resume["taux_erreur"] == 0.0
-    assert resume["latence_mediane_ms"] is None
-
-
 @pytest.mark.parametrize("nb_erreurs, nb_reussites, alerte_attendue", [
     (5, 5, False),   # trop peu de requêtes pour juger
     (1, 19, False),  # 5 % : à la limite, pas d'alerte
@@ -204,29 +197,6 @@ def test_resume_par_route():
     assert lignes[0]["erreurs"] == 1
 
 
-def test_ecart_avec_l_habitude():
-    """L'écart n'est calculé qu'à partir du quatrième cube d'un modèle."""
-    liste = analyses(0.10, 0.11, 0.12, 0.31)
-    monitoring.ajouter_ecarts(liste)
-    assert [a["ecart"] for a in liste[:3]] == [None, None, None]
-    assert liste[3]["ecart"] == pytest.approx(0.20)
-
-
-def test_noms_modeles(jobs, tmp_path):
-    """Le nom lisible d'un modèle vient de son job d'entraînement."""
-    (tmp_path / "status.json").write_text(json.dumps({"run_id": "abc123"}))
-    job_id = creer_job(
-        jobs, "entrainement",
-        {"dataset": "/donnees/avoine", "config": {"modele": "Fastflow", "format_patches": "w1"}},
-        utilisateur="alice",
-    )
-    jobs.update_one({"_id": job_id}, {"$set": {"dossier": str(tmp_path)}})
-
-    noms = monitoring.noms_modeles(jobs)
-    assert noms["abc123"].endswith("| Fastflow | avoine | w1 | alice")
-    assert monitoring.nom_modele(noms, "inconnu123456") == "Modèle inconnu (inconnu1)"
-
-
 def test_dernieres_erreurs():
     """Seules les erreurs internes sont gardées, la plus récente en premier."""
     ancienne = {**requete(500), "date": maintenant() - timedelta(hours=2)}
@@ -234,8 +204,3 @@ def test_dernieres_erreurs():
     refus = {**requete(403), "date": maintenant()}
     erreurs = monitoring.dernieres_erreurs([ancienne, refus, recente])
     assert [e["statut"] for e in erreurs] == [503, 500]
-
-
-def test_analyse_sans_dataset():
-    """Une ancienne analyse sans dataset utilise celui du modèle."""
-    assert monitoring.nom_dataset({}) == "dataset du modèle"

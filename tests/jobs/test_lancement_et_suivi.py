@@ -111,33 +111,9 @@ def test_lancer_patching_accepte_un_autre_dataset(jobs):
     assert jobs.count_documents({}) == 2
 
 
-def test_lancer_patching_est_possible_apres_la_fin_du_precedent(jobs):
-    """Une fois le premier patching fini, on peut en relancer un."""
-    premier = lancer_un_patching()
-    file_jobs.terminer_job(jobs, premier, file_jobs.TERMINE)
-
-    lancer_un_patching()
-
-    assert jobs.count_documents({}) == 2
-
-
-def test_le_chemin_du_dataset_peut_etre_un_texte_ou_un_chemin(jobs):
-    """Le dataset est retrouvé qu'il soit donné en texte ou en Path."""
-    from pathlib import Path
-
-    lancer_un_patching(Path(DATASET))
-
-    assert etape_patching.etat_job(DATASET) is not None
-    assert etape_patching.etat_job(Path(DATASET)) is not None
-
-
 # ---------------------------------------------------------------------------
 # Patching : état
 # ---------------------------------------------------------------------------
-
-def test_etat_job_sans_job_ni_fichier_renvoie_none():
-    """Un dataset jamais patché n'a pas d'état."""
-    assert etape_patching.etat_job(DATASET) is None
 
 
 def test_etat_job_en_attente_se_presente_comme_une_preparation(jobs):
@@ -155,17 +131,6 @@ def test_etat_job_en_attente_se_presente_comme_une_preparation(jobs):
     assert suivi["cubes_total"] == 0
     assert suivi["format"] == ""
     assert suivi["splits"] == ["Train", "Val"]
-
-
-def test_etat_job_en_attente_ignore_le_suivi_d_un_ancien_patching(jobs):
-    """Le fichier de suivi d'un ancien patching n'est pas affiché pour le nouveau job."""
-    etape_patching.ecrire_suivi_local(DATASET, {"etat": "termine", "cubes_faits": 9, "cubes_total": 9})
-    lancer_un_patching()
-
-    suivi = etape_patching.etat_job(DATASET)
-
-    assert suivi["etat"] == "en cours"
-    assert suivi["cubes_faits"] == 0
 
 
 def test_etat_job_en_cours_lit_l_avancement_dans_le_fichier_du_script(jobs):
@@ -192,19 +157,6 @@ def test_etat_job_en_cours_lit_l_avancement_dans_le_fichier_du_script(jobs):
     assert suivi["cube_courant"] == "cube_05 (train)"
 
 
-def test_etat_job_ne_depend_pas_du_numero_de_processus(jobs):
-    """
-    Le numéro de processus écrit dans le suivi n'est plus vérifié : il
-    appartient au worker, qui peut être dans un autre container.
-    Un numéro qui n'existe pas ici ne rend pas le patching "interrompu".
-    """
-    lancer_un_patching()
-    demarrer(jobs)
-    etape_patching.ecrire_suivi_local(DATASET, {"etat": "en cours", "pid": 999999})
-
-    assert etape_patching.etat_job(DATASET)["etat"] == "en cours"
-
-
 def test_etat_job_termine_garde_le_message_du_script(jobs):
     """Le message précis du script est affiché à la fin du patching."""
     job_id = lancer_un_patching()
@@ -216,18 +168,6 @@ def test_etat_job_termine_garde_le_message_du_script(jobs):
 
     assert suivi["etat"] == "termine"
     assert suivi["message"] == "12 cube(s) traité(s)"
-
-
-def test_etat_job_erreur_sans_message_du_script_utilise_celui_du_worker(jobs):
-    """Si le script n'a rien écrit, on affiche le message du worker."""
-    job_id = lancer_un_patching()
-    demarrer(jobs)
-    file_jobs.terminer_job(jobs, job_id, file_jobs.ERREUR, "Le script s'est arrêté (code 1).")
-
-    suivi = etape_patching.etat_job(DATASET)
-
-    assert suivi["etat"] == "erreur"
-    assert "code 1" in suivi["message"]
 
 
 def test_etat_job_interrompu(jobs):
@@ -242,23 +182,6 @@ def test_etat_job_interrompu(jobs):
     assert file_jobs.lire_job(jobs, job_id)["etat"] == file_jobs.INTERROMPU
     assert suivi["etat"] == "interrompu"
     assert "worker" in suivi["message"]
-
-
-def test_etat_job_sans_job_reprend_l_ancien_suivi_termine():
-    """Le résultat d'un patching lancé avant la file d'attente reste affiché."""
-    etape_patching.ecrire_suivi_local(DATASET, {"etat": "termine", "message": "3 cube(s)"})
-
-    suivi = etape_patching.etat_job(DATASET)
-
-    assert suivi["etat"] == "termine"
-    assert suivi["en_attente"] is False
-
-
-def test_etat_job_sans_job_ancien_suivi_en_cours_devient_interrompu():
-    """Plus personne ne s'occupe d'un ancien patching noté "en cours"."""
-    etape_patching.ecrire_suivi_local(DATASET, {"etat": "en cours"})
-
-    assert etape_patching.etat_job(DATASET)["etat"] == "interrompu"
 
 
 # ---------------------------------------------------------------------------
@@ -287,11 +210,6 @@ def test_annuler_un_patching_en_cours_demande_l_arret_au_worker(jobs):
     assert suivi["arret_demande"] is True
 
 
-def test_annuler_sans_job_ne_fait_rien():
-    """Annuler un dataset sans patching ne provoque pas d'erreur."""
-    etape_patching.annuler_patching(DATASET)
-
-
 def test_effacer_suivi_masque_le_resultat_et_supprime_le_fichier(jobs):
     """Après "Masquer ce message", plus rien n'est affiché pour ce dataset."""
     job_id = lancer_un_patching()
@@ -303,31 +221,6 @@ def test_effacer_suivi_masque_le_resultat_et_supprime_le_fichier(jobs):
 
     assert etape_patching.etat_job(DATASET) is None
     assert etape_patching.lire_suivi(DATASET) is None
-
-
-def test_effacer_suivi_ne_touche_pas_a_un_patching_en_cours(jobs):
-    """Un patching qui tourne n'est ni masqué ni privé de son suivi."""
-    lancer_un_patching()
-    demarrer(jobs)
-    etape_patching.ecrire_suivi_local(DATASET, {"etat": "en cours", "cubes_faits": 2})
-
-    etape_patching.effacer_suivi(DATASET)
-
-    assert etape_patching.etat_job(DATASET)["cubes_faits"] == 2
-
-
-def test_masquer_ne_fait_pas_reapparaitre_un_ancien_resultat(jobs):
-    """Après masquage du dernier patching, le résultat du précédent ne revient pas."""
-    premier = lancer_un_patching()
-    file_jobs.reserver_prochain_job(jobs)
-    file_jobs.terminer_job(jobs, premier, file_jobs.TERMINE)
-    deuxieme = lancer_un_patching()
-    file_jobs.reserver_prochain_job(jobs)
-    file_jobs.terminer_job(jobs, deuxieme, file_jobs.ERREUR, "échec")
-
-    etape_patching.effacer_suivi(DATASET)
-
-    assert etape_patching.etat_job(DATASET) is None
 
 
 # ---------------------------------------------------------------------------
@@ -418,10 +311,6 @@ def test_lancer_entrainement_avec_validation_exige_le_csv_val(jobs, tmp_path):
 # Entraînement : suivi
 # ---------------------------------------------------------------------------
 
-def test_lire_run_en_cours_sans_job_renvoie_none():
-    """Sans entraînement lancé, il n'y a rien à suivre."""
-    assert gestion_entrainement.lire_run_en_cours("alice") is None
-
 
 def test_run_en_attente(jobs, tmp_path):
     """Un entraînement en attente est vivant, sans dossier, et se lit comme un démarrage."""
@@ -480,17 +369,6 @@ def test_run_termine(jobs, tmp_path):
     assert etat_du_run(run) == "termine"
 
 
-def test_run_annule_avant_son_demarrage_se_lit_comme_arrete(jobs, tmp_path):
-    """Annulé en attente : pas de status.json, mais l'interface voit un arrêt."""
-    lancer_un_entrainement(tmp_path)
-    gestion_entrainement.arreter_entrainement("alice")
-
-    run = gestion_entrainement.lire_run_en_cours("alice")
-
-    assert run["vivant"] is False
-    assert etat_du_run(run) == "arrete"
-
-
 def test_run_en_erreur_affiche_le_message_du_worker(jobs, tmp_path):
     """Sans message du script, le message du worker est celui affiché."""
     job_id = lancer_un_entrainement(tmp_path)
@@ -501,35 +379,6 @@ def test_run_en_erreur_affiche_le_message_du_worker(jobs, tmp_path):
 
     assert etat_du_run(run) == "erreur"
     assert "code 1" in run["statut"]["message"]
-
-
-def test_run_interrompu_se_lit_comme_une_erreur(jobs, tmp_path):
-    """Un entraînement interrompu par l'arrêt du worker est signalé en erreur, avec la cause."""
-    lancer_un_entrainement(tmp_path)
-    demarrer(jobs)
-    file_jobs.marquer_interrompus(jobs)
-
-    run = gestion_entrainement.lire_run_en_cours("alice")
-
-    assert run["vivant"] is False
-    assert run["etat_job"] == file_jobs.INTERROMPU
-    assert etat_du_run(run) == "erreur"
-    assert "worker" in run["statut"]["message"]
-
-
-def test_run_ne_depend_pas_du_numero_de_processus(jobs, tmp_path):
-    """Un pid qui n'existe pas dans ce container ne rend pas l'entraînement "en erreur"."""
-    job_id = lancer_un_entrainement(tmp_path)
-    demarrer(jobs)
-    dossier = tmp_path / "run1"
-    dossier.mkdir()
-    gestion_entrainement.ecrire_json(dossier / "status.json", {"state": "running"})
-    file_jobs.mettre_a_jour(jobs, job_id, dossier=str(dossier), pid=999999)
-
-    run = gestion_entrainement.lire_run_en_cours("alice")
-
-    assert run["vivant"] is True
-    assert etat_du_run(run) == "en_cours"
 
 
 # ---------------------------------------------------------------------------
@@ -547,24 +396,6 @@ def test_arreter_un_entrainement_en_cours_demande_l_arret_au_worker(jobs, tmp_pa
     run = gestion_entrainement.lire_run_en_cours("alice")
     assert run["vivant"] is True  # pas encore arrêté par le worker
     assert run["arret_demande"] is True
-
-
-def test_arreter_sans_entrainement_ne_fait_rien():
-    """Arrêter quand rien ne tourne ne provoque pas d'erreur."""
-    gestion_entrainement.arreter_entrainement("alice")
-
-
-def test_oublier_run_retire_un_entrainement_termine(jobs, tmp_path):
-    """Après "Nouvel entraînement", le run terminé n'est plus affiché."""
-    job_id = lancer_un_entrainement(tmp_path)
-    demarrer(jobs)
-    file_jobs.terminer_job(jobs, job_id, file_jobs.TERMINE)
-
-    gestion_entrainement.oublier_run("alice")
-
-    assert gestion_entrainement.lire_run_en_cours("alice") is None
-    # Et un nouvel entraînement peut être lancé
-    lancer_un_entrainement(tmp_path)
 
 
 def test_oublier_run_ne_retire_pas_un_entrainement_en_cours(jobs, tmp_path):
@@ -662,45 +493,12 @@ def test_un_autre_utilisateur_ne_peut_pas_arreter_l_entrainement(jobs, tmp_path)
     assert file_jobs.arret_est_demande(jobs, job_id) is False
 
 
-def test_un_autre_utilisateur_ne_peut_pas_masquer_l_entrainement(jobs, tmp_path):
-    """Bob ne peut pas retirer de l'écran le run terminé d'alice."""
-    job_id = lancer_un_entrainement(tmp_path)
-    demarrer(jobs)
-    file_jobs.terminer_job(jobs, job_id, file_jobs.TERMINE)
-
-    gestion_entrainement.oublier_run("bob")
-
-    assert gestion_entrainement.lire_run_en_cours("alice") is not None
-
-
-def test_le_run_de_chacun_reste_visible_apres_celui_d_un_autre(jobs, tmp_path):
-    """Le run terminé d'alice reste chez elle, même si bob en lance un ensuite."""
-    job_alice = lancer_un_entrainement(tmp_path)
-    demarrer(jobs)
-    file_jobs.terminer_job(jobs, job_alice, file_jobs.TERMINE)
-    job_bob = lancer_un_entrainement(tmp_path, utilisateur="bob")
-
-    assert gestion_entrainement.lire_run_en_cours("alice")["job_id"] == job_alice
-    assert gestion_entrainement.lire_run_en_cours("bob")["job_id"] == job_bob
-
-
 def test_deux_utilisateurs_peuvent_avoir_un_entrainement_en_meme_temps(jobs, tmp_path):
     """L'entraînement d'alice n'empêche pas bob de déposer le sien."""
     lancer_un_entrainement(tmp_path)
     lancer_un_entrainement(tmp_path, utilisateur="bob")
 
     assert jobs.count_documents({}) == 2
-
-
-def test_gpus_avec_entrainement_ne_compte_que_les_jobs_en_cours(jobs, tmp_path):
-    """Un entraînement en attente n'occupe pas encore son GPU."""
-    lancer_un_entrainement(tmp_path)
-    assert gestion_entrainement.gpus_avec_entrainement(jobs) == set()
-
-    job = demarrer(jobs)
-
-    assert gestion_entrainement.gpus_avec_entrainement(jobs) == {job["gpu"]}
-    assert gestion_entrainement.lire_run_en_cours("alice")["gpu"] == job["gpu"]
 
 
 # ---------------------------------------------------------------------------

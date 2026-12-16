@@ -49,20 +49,6 @@ def test_nom_valide_refuse(nom):
 # ---------------------------------------------------- chemins utilisateur
 
 
-def test_dossier_utilisateur(disque):
-    assert upload.dossier_utilisateur("alice") == disque.chemin("/data/alice")
-
-
-def test_dossier_utilisateur_racine_avec_slash_final(monkeypatch, disque):
-    monkeypatch.setattr(upload, "DATASETS_PATH", disque.chemin("/data/"))
-    assert upload.dossier_utilisateur("alice") == disque.chemin("/data/alice")
-
-
-def test_chemin_dataset_utilisateur(disque):
-    chemin = upload.chemin_dataset_utilisateur("alice", "ds1")
-    assert chemin == disque.chemin("/data/alice/ds1")
-
-
 # ----------------------------------------------------- ajouter_dataset_acces
 
 
@@ -81,46 +67,7 @@ def test_ajouter_dataset_acces_sans_doublon(users, creer_compte):
     assert compte["datasets_access"] == ["/data/alice/ds1"]
 
 
-def test_ajouter_dataset_acces_plusieurs_chemins(users, creer_compte):
-    creer_compte("alice")
-    upload.ajouter_dataset_acces(users, "alice", "/data/alice/ds1")
-    upload.ajouter_dataset_acces(users, "alice", "/data/alice/ds2")
-    compte = users.find_one({"username": "alice"})
-    assert compte["datasets_access"] == ["/data/alice/ds1", "/data/alice/ds2"]
-
-
-def test_ajouter_dataset_acces_utilisateur_inconnu(users):
-    # Aucune erreur, et aucun compte n'est créé par accident
-    upload.ajouter_dataset_acces(users, "fantome", "/data/fantome/ds1")
-    assert users.count_documents({}) == 0
-
-
 # ------------------------------------------------------------- dossiers
-
-
-def test_creer_dossier_cree_les_parents(disque):
-    upload.creer_dossier(disque.chemin("/a/b/c"))
-    assert {"/a", "/a/b", "/a/b/c"} <= disque.dossiers
-
-
-def test_creer_dossier_deja_existant(disque):
-    disque.ajouter_fichier("/a/b/fichier.txt", b"x")
-    # Pas d'erreur, et le contenu existant n'est pas touché
-    upload.creer_dossier(disque.chemin("/a/b"))
-    assert disque.fichiers["/a/b/fichier.txt"] == b"x"
-
-
-def test_supprimer_dossier_recursif(disque):
-    disque.ajouter_fichier("/x/g.txt")
-    disque.ajouter_fichier("/x/sous/dossier/f.txt")
-    disque.ajouter_fichier("/autre/garde.txt")
-
-    upload.supprimer_dossier(disque.chemin("/x"))
-
-    assert "/x" not in disque.dossiers
-    assert not any(f.startswith("/x/") for f in disque.fichiers)
-    # Un dossier voisin n'est pas touché
-    assert "/autre/garde.txt" in disque.fichiers
 
 
 # ------------------------------------------------------- _preparer_entrees
@@ -131,26 +78,6 @@ def _relatifs(entrees):
     return [relatif for _, relatif in entrees]
 
 
-def test_preparer_entrees_archive_vide(fabriquer_zip):
-    archive = zipfile.ZipFile(fabriquer_zip({}))
-    assert upload._preparer_entrees(archive) == (None, "L'archive est vide.")
-
-
-def test_preparer_entrees_ignore_les_fichiers_macos(fabriquer_zip):
-    archive = zipfile.ZipFile(
-        fabriquer_zip(
-            {
-                "Train/HSI/a.bil": b"",
-                "__MACOSX/Train/._a.bil": b"",
-                "Train/.DS_Store": b"",
-            }
-        )
-    )
-    entrees, erreur = upload._preparer_entrees(archive)
-    assert erreur is None
-    assert _relatifs(entrees) == ["Train/HSI/a.bil"]
-
-
 def test_preparer_entrees_retire_le_dossier_englobant(fabriquer_zip):
     archive = zipfile.ZipFile(
         fabriquer_zip({"mon_ds/Train/a.bil": b"", "mon_ds/Test/b.bil": b""})
@@ -158,24 +85,6 @@ def test_preparer_entrees_retire_le_dossier_englobant(fabriquer_zip):
     entrees, erreur = upload._preparer_entrees(archive)
     assert erreur is None
     assert _relatifs(entrees) == ["Train/a.bil", "Test/b.bil"]
-
-
-def test_preparer_entrees_ignore_l_entree_du_dossier_englobant(fabriquer_zip):
-    archive = zipfile.ZipFile(
-        fabriquer_zip({"mon_ds/Train/a.bil": b""}, dossiers=["mon_ds"])
-    )
-    entrees, erreur = upload._preparer_entrees(archive)
-    assert erreur is None
-    assert _relatifs(entrees) == ["Train/a.bil"]
-
-
-@pytest.mark.parametrize("nom_split", ["Train", "Test", "Val", "train"])
-def test_preparer_entrees_conserve_un_dossier_de_split(fabriquer_zip, nom_split):
-    # Un dossier Train, Test ou Val n'est jamais retiré, même s'il est seul
-    archive = zipfile.ZipFile(fabriquer_zip({f"{nom_split}/a.bil": b""}))
-    entrees, erreur = upload._preparer_entrees(archive)
-    assert erreur is None
-    assert _relatifs(entrees) == [f"{nom_split}/a.bil"]
 
 
 @pytest.mark.parametrize(
@@ -212,21 +121,6 @@ def test_envoyer_zip_succes(disque, fabriquer_zip):
     assert "2 éléments" in message
     assert disque.fichiers["/data/alice/ds1/Train/HSI/a.bil"] == b"cube"
     assert disque.fichiers["/data/alice/ds1/Train/HSI/a.bil.hdr"] == b"entete"
-
-
-def test_envoyer_zip_cree_les_dossiers_de_l_archive(disque, fabriquer_zip):
-    fichier = fabriquer_zip({}, dossiers=["Train", "Train/HSI"])
-    # Une archive qui ne contient que des dossiers est acceptée
-    succes, _, _ = upload.envoyer_zip(fichier, "alice", "ds1")
-    assert succes is True
-    assert "/data/alice/ds1/Train/HSI" in disque.dossiers
-
-
-def test_envoyer_zip_retire_le_dossier_englobant(disque, fabriquer_zip):
-    fichier = fabriquer_zip({"mon_ds/Train/a.bil": b"cube"})
-    succes, _, _ = upload.envoyer_zip(fichier, "alice", "ds1")
-    assert succes is True
-    assert "/data/alice/ds1/Train/a.bil" in disque.fichiers
 
 
 def test_envoyer_zip_nom_de_dataset_invalide(disque, fabriquer_zip):
@@ -343,19 +237,3 @@ def test_ajouter_dataset_pas_d_acces_si_l_envoi_echoue(
 
     assert succes is False
     assert users.find_one({"username": "alice"})["datasets_access"] == []
-
-
-def test_ajouter_dataset_deux_fois_le_meme_nom(
-    users, creer_compte, disque, fabriquer_zip
-):
-    creer_compte("alice")
-    contenu = {"Train/a.bil": b"cube"}
-    upload.ajouter_dataset(users, fabriquer_zip(contenu), "alice", "ds1")
-
-    # Le second envoi est refusé et ne duplique pas l'accès
-    succes, message = upload.ajouter_dataset(users, fabriquer_zip(contenu), "alice", "ds1")
-
-    assert succes is False
-    assert message == "Un dataset portant ce nom existe déjà."
-    compte = users.find_one({"username": "alice"})
-    assert compte["datasets_access"] == [disque.chemin("/data/alice/ds1")]

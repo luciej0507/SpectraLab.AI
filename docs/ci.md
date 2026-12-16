@@ -1,6 +1,6 @@
 # Documentation de la chaîne d'intégration continue (CI)
 
-Projet : application SpectraVision (LabISEN, imagerie hyperspectrale).
+Projet : application SpectraLab.IA (LabISEN, imagerie hyperspectrale).
 Dernière mise à jour : 15/12/2026.
 
 ## 1. Objectif
@@ -157,7 +157,7 @@ Le contrôle `docker` peut être ajouté de la même façon aux contrôles oblig
 
 ## 11. Limites connues et évolutions prévues
 
-- La couverture de `modules/` était d'environ 51 % lors de la première mise en place ; elle est d'environ 80 % depuis les tests du modèle (compétence C12, voir `docs/strategie_tests.md`). Les scripts d'entraînement ne sont pas exécutés par les tests (l'entraînement est facultatif pour C12).
+- La couverture de `modules/` était d'environ 51 % lors de la première mise en place ; elle était d'environ 80 % après les tests du modèle (compétence C12) puis d'un peu plus de 70 % après le tri des tests du 16/12 (voir `docs/strategie_tests.md`, à confirmer avec le rapport de la CI). Les scripts d'entraînement ne sont pas exécutés par les tests (l'entraînement est facultatif pour C12).
 - Les tests du modèle vérifient son entrée et sa sortie sur des données artificielles, pas la qualité d'un modèle réel.
 - La chaîne ne contient pas encore de contrôle de qualité de code (`ruff`) ni d'analyse de sécurité des dépendances (`pip-audit`, `bandit`). Ils seront ajoutés dans une prochaine version.
 - La chaîne vérifie seulement que les images `streamlit` et `mlflow` se construisent. Elle ne construit pas l'image du worker et ne publie aucune image : la livraison continue de l'application fait l'objet d'un document séparé (compétence C19).
