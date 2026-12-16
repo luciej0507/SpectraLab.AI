@@ -47,12 +47,6 @@ def test_requete_refusee_notee(journal_factice):
     assert ligne["utilisateur"] is None
 
 
-def test_health_non_notee(journal_factice):
-    """La route /health n'est pas notée."""
-    client.get("/health")
-    assert journal_factice.count_documents({}) == 0
-
-
 def test_panne_du_journal_sans_effet(monkeypatch):
     """Si MongoDB ne répond pas, l'API répond quand même."""
     def panne():

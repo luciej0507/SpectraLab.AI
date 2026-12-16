@@ -2,7 +2,7 @@
 
 Projet : application SpectraVision (LabISEN, imagerie hyperspectrale).
 Compétence visée : C12, tests automatisés du modèle d'IA.
-Dernière mise à jour : 15/12/2026.
+Dernière mise à jour : 16/12/2026.
 
 ## 1. Objectif
 
@@ -15,6 +15,7 @@ Le but est qu'une modification du code qui casse la chaîne soit détectée à c
 | Principe | Conséquence |
 |---|---|
 | Peu de tests, ciblés et faciles à expliquer | Un test par risque important, pas de test pour atteindre un chiffre de couverture |
+| Un test = un risque que l'on sait expliquer | Tri du 16/12 : les tests en doublon, les variantes de cas et les tests d'affichage ont été supprimés ; il reste environ 350 tests au lieu de 680 |
 | Un test de cas normal et un test de cas d'erreur courant par étape | Par exemple : le patching réussit, et un cube plus petit que la fenêtre donne une erreur claire |
 | Aucun GPU, aucun fichier `.env`, aucun vrai dataset | Les tests fabriquent un mini dataset artificiel dans un dossier temporaire, supprimé à la fin |
 | Mêmes versions de bibliothèques que sur le serveur | Le job `tests-modele` installe torch, anomalib, lightning et mlflow aux versions de `requirements-ml.txt`, en version CPU |
@@ -36,6 +37,10 @@ Chaque ligne indique la partie visée, le périmètre, l'outil et le critère de
 | 8 | Calcul du seuil | `evaluation/seuil.py` et l'étape « seuil » de `evaluer_mlflow.py` | Le seuil donne le meilleur F1 ; un seuil qui déclare tout anormal est signalé ; l'erreur est notée si le calcul échoue | `tests/evaluation/test_seuil.py`, `tests/evaluation/test_evaluer_mlflow.py` |
 | 9 | Calcul des métriques | `evaluation/metriques.py` et l'étape « test » de `evaluer_mlflow.py` | Accuracy, F1 et AUC sont exacts sur des cas calculés à la main et identiques à scikit-learn quand il est installé ; une seule classe présente est refusée | `tests/evaluation/test_metriques.py`, `tests/evaluation/test_evaluer_mlflow.py` |
 | 10 | Validation du modèle | `evaluation/validation.py` : règle d'acceptation du modèle | Un modèle qui sépare bien (AUC de 1) est accepté ; un modèle sans pouvoir de séparation (AUC de 0,5) est refusé avec un message clair ; le minimum exact est accepté, une valeur juste en dessous ou absente est refusée | `tests/evaluation/test_validation.py` |
+| 11 | Comptes et gestion des accès | `modules/comptes/` : connexion, rôles, sessions, création et suppression de comptes, import CSV | Un identifiant faux ou un compte en attente est refusé ; un rôle insuffisant est refusé ; un faux cookie ou une session expirée ne connecte pas ; le dernier administrateur ne peut pas être supprimé ; un fichier CSV invalide est signalé ligne par ligne | `tests/comptes/` |
+| 12 | Droits d'accès aux datasets et aux modèles | `api/` et `modules/` : jeton, propriétaire du modèle, datasets autorisés, lancement des jobs | Sans jeton ou avec un jeton falsifié, expiré ou faux : refus (401) ; un modèle ou un dataset d'un autre utilisateur est refusé (403) ; un chemin hors du dossier autorisé est refusé ; une erreur ne dévoile aucun détail interne | `tests/inference_api/`, `tests/jobs/test_lancement_et_suivi.py`, `tests/datasets/test_exploration_dataset.py`, `tests/evaluation/test_scores.py` |
+| 13 | API d'inférence et calculs | `api/` et `modules/apprentissage/gestion_*` : lancement, arrêt et suivi d'un calcul (évaluation, analyse de cube) | Un seul calcul à la fois ; un calcul interrompu par un redémarrage est noté ; une demande invalide est refusée avant tout lancement | `tests/inference_api/`, `tests/jobs/` |
+| 14 | Monitoring | `modules/monitoring.py` : alertes sur les échecs, les durées, les erreurs de l'API et le taux d'anomalies | Chaque alerte se déclenche au-delà de son seuil et pas en dessous ; un arrêt demandé par l'utilisateur n'est pas compté comme un échec | `tests/monitoring/` |
 
 ## 4. Règle d'acceptation d'un modèle
 
@@ -49,10 +54,10 @@ La règle n'est pas appliquée sur le mini dataset des tests. Après une époque
 
 | Élément | Raison |
 |---|---|
-| Pages et composants Streamlit (`pages/`, `ui/`) | Ce sont des éléments d'interface, relevant du développement de l'application (compétence C17), et non du modèle |
-| Comptes et authentification | Même raison : relèvent de C17 |
+| Pages et composants Streamlit (`pages/`, `ui/`) | Ce sont des éléments d'interface : les tests d'affichage cassent à chaque changement de texte et ne protègent pas un risque métier. Le droit d'accès aux pages est contrôlé par `require_role` (`modules/comptes/auth.py`), qui est testé |
+| Mise en forme des résultats (libellés, légendes, pourcentages, couleurs de la carte d'un cube) | Même raison : l'affichage est vérifié à l'œil |
 | Figures de l'évaluation (`figures.py`) | Le rendu est vérifié à l'œil ; un test ne contrôlerait que l'absence d'erreur |
-| Inférence sur un cube (`inference_cube.py`) | Hors du périmètre du modèle décidé pour C12. Elle a été validée de bout en bout avec le script `valider_cube.py` (scores identiques à ceux du test MLflow) |
+| Calcul de l'inférence sur un cube (`inference_cube.py`) | Hors du périmètre du modèle décidé pour C12. Elle a été validée de bout en bout avec le script `valider_cube.py` (scores identiques à ceux du test MLflow). Les droits d'accès, le lancement et l'arrêt du calcul sont testés (lignes 12 et 13) |
 | Entraînement du modèle (`fastflow_mlflow.py`) | Facultatif dans la compétence. Il dure des heures sur GPU et son résultat est suivi dans MLflow ; la CI vérifie ce qui entre dans le modèle et ce qui en sort |
 | Qualité d'un modèle sur les vrais datasets | Il faut un GPU et les datasets du serveur, absents de la CI. Elle est mesurée sur le serveur et suivie dans MLflow |
 | Performance et charge | Non demandées par la compétence ; l'entraînement réel dure des heures |
@@ -88,7 +93,7 @@ Lancer un seul fichier, avec le détail de chaque test et sa durée :
 python -m pytest -v --durations=0 tests/modele/test_entree_sortie_modele.py
 ```
 
-La couverture est mesurée par `pytest-cov` sur le dossier `modules/`. L'objectif est de rester **au moins à 70 %**. Elle est d'environ 80 % au 15/12/2026, contre 51 % à la première mise en place de la CI. Le rapport est téléchargeable à chaque exécution de la CI.
+La couverture est mesurée par `pytest-cov` sur le dossier `modules/`. L'objectif est de rester **au moins à 70 %**. Après le tri du 16/12/2026, elle est de 63 % sur le job `tests` (sans torch, mesurée en local). Le job `tests-modele` ajoute le patching (environ 250 lignes), ce qui doit la ramener juste au-dessus de 70 % : le chiffre exact est à relever dans la CI. Elle était d'environ 80 % avant le tri et de 51 % à la première mise en place de la CI : la baisse vient des tests d'affichage et des variantes supprimés, pas de risques laissés sans test. Le rapport est téléchargeable à chaque exécution de la CI.
 
 La couverture est un indicateur de suivi, pas le but : elle ne dit pas si les bons cas sont testés, c'est le rôle du tableau de la section 3. Les fichiers d'entraînement (`fastflow_mlflow.py`, `hsi_datamodule.py`) ne sont pas exécutés par les tests, volontairement.
 

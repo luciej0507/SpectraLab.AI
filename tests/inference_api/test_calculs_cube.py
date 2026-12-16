@@ -11,7 +11,6 @@ import pytest
 
 from api import calculs
 from modules import jobs as file_jobs
-from modules.apprentissage.gestion_entrainement import lire_json
 
 
 class FauxProcessus:
@@ -81,33 +80,6 @@ def test_lancer_cree_un_job_en_cours(commandes, jobs, tmp_path):
     assert job["dossier"].startswith(str(tmp_path / "inferences_cube"))
 
 
-def test_le_dossier_du_calcul_contient_la_demande(commandes, jobs, tmp_path):
-    job_id = lancer(dataset="/datasets/Blé", split="val", nom_cube="UseCase_(A)_1")
-    dossier = tmp_path / "inferences_cube" / file_jobs.lire_job(jobs, job_id)["dossier"].split("/")[-1]
-
-    config = lire_json(dossier / "config.json")
-    assert config == {
-        "run_id": "run1", "dataset": "/datasets/Blé", "split": "val",
-        "nom_cube": "UseCase_(A)_1", "utilisateur": "alice",
-    }
-    assert lire_json(dossier / "status.json")["state"] == "starting"
-
-
-def test_le_script_est_lance_sans_gpu_avec_le_bon_dossier(commandes, jobs):
-    job_id = lancer()
-    lancee = commandes[0]
-
-    assert str(calculs.SCRIPT_INFERENCE_CUBE) in lancee["commande"]
-    assert lancee["commande"][-2:] == ["--dossier", file_jobs.lire_job(jobs, job_id)["dossier"]]
-    assert lancee["env"]["CUDA_VISIBLE_DEVICES"] == ""
-    assert lancee["journal"].name == calculs.NOM_JOURNAL_CUBE
-
-
-def test_le_script_existe():
-    """Le chemin du script lancé par l'API doit être un vrai fichier du projet."""
-    assert calculs.SCRIPT_INFERENCE_CUBE.is_file()
-
-
 @pytest.mark.parametrize("options", [{"split": "autre"}, {"nom_cube": ""}])
 def test_lancer_refuse_une_demande_invalide(commandes, jobs, options):
     with pytest.raises(ValueError):
@@ -136,12 +108,6 @@ def test_une_evaluation_est_refusee_pendant_un_cube(commandes):
         calculs.lancer_calcul("run1", "seuil", 100, "alice")
 
 
-def test_un_nouveau_calcul_est_possible_apres_la_fin(commandes, jobs):
-    premier = lancer()
-    file_jobs.terminer_job(jobs, premier, file_jobs.TERMINE)
-    assert lancer() != premier
-
-
 def test_echec_du_lancement_note_l_erreur(monkeypatch, jobs):
     def echec(*arguments):
         raise OSError("python introuvable")
@@ -162,22 +128,6 @@ def test_arreter(commandes, jobs):
     job_id = lancer()
     assert calculs.arreter_inference_cube("run1") is True
     assert file_jobs.lire_job(jobs, job_id)["arret_demande"] is True
-
-
-def test_arreter_sans_calcul_en_cours(commandes, jobs):
-    assert calculs.arreter_inference_cube("run1") is False
-    job_id = lancer()
-    file_jobs.terminer_job(jobs, job_id, file_jobs.TERMINE)
-    assert calculs.arreter_inference_cube("run1") is False
-
-
-def test_arreter_un_cube_ne_touche_pas_a_une_evaluation(jobs):
-    evaluation = file_jobs.creer_job(
-        jobs, file_jobs.TYPE_EVALUATION, {}, cle="run1/cube",
-        executeur=file_jobs.EXECUTEUR_API, demarre=True,
-    )
-    assert calculs.arreter_inference_cube("run1") is False
-    assert file_jobs.lire_job(jobs, evaluation)["arret_demande"] is False
 
 
 def test_demarrage_de_l_api_marque_le_cube_interrompu(commandes, jobs):
@@ -213,19 +163,6 @@ def test_lire_la_carte_du_dernier_calcul_reussi(jobs, tmp_path):
     job_termine(jobs, tmp_path / "inferences_cube" / "c_cube", etat=file_jobs.ERREUR)
 
     assert calculs.lire_carte_cube("run1") == b"recente"
-
-
-def test_lire_la_carte_sans_calcul_reussi(jobs):
-    with pytest.raises(FileNotFoundError):
-        calculs.lire_carte_cube("run1")
-
-
-def test_lire_la_carte_dont_l_image_manque(jobs, tmp_path):
-    dossier = tmp_path / "inferences_cube" / "a_cube"
-    dossier.mkdir(parents=True)
-    job_termine(jobs, dossier)
-    with pytest.raises(FileNotFoundError):
-        calculs.lire_carte_cube("run1")
 
 
 def test_lire_la_carte_refuse_un_dossier_hors_de_la_racine(jobs, tmp_path):

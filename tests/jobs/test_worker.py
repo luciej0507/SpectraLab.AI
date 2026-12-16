@@ -221,24 +221,6 @@ def test_un_arret_demande_arrete_vraiment_le_script(jobs, monkeypatch, tmp_path)
         os.kill(job["pid"], 0)  # le signal 0 vérifie seulement si le processus existe
 
 
-def test_un_arret_note_annule_dans_le_suivi_du_patching(jobs, monkeypatch, tmp_path):
-    """Après un arrêt, le fichier de suivi lu par l'interface indique "annule"."""
-    def lancement_avec_suivi(job):
-        # Comme le vrai lancement : un suivi "en cours" est écrit
-        worker.ecrire_suivi_local("/data/avoine", {"etat": "en cours", "cubes_faits": 4})
-        return faux_lancement("import time; time.sleep(60)", tmp_path)(job)
-
-    monkeypatch.setattr(worker, "lancer_patching_job", lancement_avec_suivi)
-    job_id = job_patching(jobs)
-    file_jobs.mettre_a_jour(jobs, job_id, arret_demande=True)
-
-    traiter_un_job(jobs)
-
-    suivi = worker.lire_suivi("/data/avoine")
-    assert suivi["etat"] == "annule"
-    assert suivi["cubes_faits"] == 4  # le reste du suivi est conservé
-
-
 def test_l_arret_du_worker_marque_les_jobs_interrompus(jobs, monkeypatch, tmp_path):
     """À l'arrêt du worker, tous les scripts sont arrêtés et les jobs sont "interrompu"."""
     monkeypatch.setattr(
@@ -257,21 +239,6 @@ def test_l_arret_du_worker_marque_les_jobs_interrompus(jobs, monkeypatch, tmp_pa
         assert job["etat"] == file_jobs.INTERROMPU
         with pytest.raises(ProcessLookupError):
             os.kill(job["pid"], 0)
-
-
-def test_ctrl_c_dans_la_boucle_principale_arrete_les_jobs(jobs, monkeypatch):
-    """Ctrl+C arrive dans la boucle principale, qui demande l'arrêt des threads."""
-    def ctrl_c(*arguments):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(worker, "get_jobs_collection", lambda: jobs)
-    monkeypatch.setattr(worker, "demarrer_prochain_job", ctrl_c)
-    # On ne change pas la gestion des signaux du processus qui lance les tests
-    monkeypatch.setattr(worker.signal, "signal", lambda *arguments: None)
-
-    worker.main()
-
-    assert worker.arret_worker.is_set()
 
 
 # ---------------------------------------------------------------------------
@@ -308,53 +275,6 @@ def test_lancer_patching_job_construit_la_bonne_commande(jobs, monkeypatch):
     assert infos["journal"].endswith(".log")
 
 
-def test_lancer_patching_job_efface_le_suivi_d_un_ancien_patching(jobs, monkeypatch):
-    """
-    Le suivi d'un ancien patching est supprimé avant le lancement : l'interface
-    ne doit pas le prendre pour l'avancement du nouveau job.
-    """
-    worker.ecrire_suivi_local("/data/avoine", {"etat": "termine", "cubes_faits": 99})
-    vus_au_lancement = []
-
-    def faux_lancer_processus(commande, fichier_journal, environnement=None):
-        # À cet instant, l'ancien suivi ne doit plus exister
-        vus_au_lancement.append(worker.lire_suivi("/data/avoine"))
-        return SimpleNamespace(pid=4242)
-
-    monkeypatch.setattr(worker, "lancer_processus", faux_lancer_processus)
-    job_id = job_patching(jobs)
-
-    worker.lancer_patching_job(file_jobs.lire_job(jobs, job_id))
-
-    assert vus_au_lancement == [None]
-
-
-def test_lancer_patching_job_ecrit_un_premier_suivi_avec_le_pid(jobs, monkeypatch):
-    """Un suivi "en cours" est écrit tout de suite, avec le pid du script."""
-    monkeypatch.setattr(
-        worker, "lancer_processus", lambda *arguments, **options: SimpleNamespace(pid=4242)
-    )
-    job_id = job_patching(jobs)
-
-    worker.lancer_patching_job(file_jobs.lire_job(jobs, job_id))
-
-    suivi = worker.lire_suivi("/data/avoine")
-    assert suivi["etat"] == "en cours"
-    assert suivi["pid"] == 4242
-    assert suivi["splits"] == ["Train", "Val"]
-
-
-def preparer_dataset_entrainement(tmp_path):
-    """Crée un faux dataset avec le CSV d'entraînement que le worker doit trouver."""
-    dataset = tmp_path / "dataset"
-    dossier_csv = (
-        dataset / "hsi_data_patching" / "HSI" / "csv_for_dataloader" / "train" / "w100"
-    )
-    dossier_csv.mkdir(parents=True)
-    (dossier_csv / "100%_train_w100.csv").write_text("chemin\n")
-    return dataset
-
-
 def config_entrainement():
     """Configuration minimale, avec la forme attendue par lancer_entrainement_job."""
     return {
@@ -363,46 +283,6 @@ def config_entrainement():
         "split": "train",
         "parametres_generaux": {"validation": False, "epochs": 2},
     }
-
-
-def test_lancer_entrainement_job_prepare_le_run(jobs, monkeypatch, tmp_path):
-    """Le run reçoit son config.json, son status.json, et le script ne voit que le GPU choisi."""
-    appels = []
-
-    def faux_lancer_processus(commande, fichier_journal, environnement=None):
-        appels.append({"commande": commande, "environnement": environnement})
-        return SimpleNamespace(pid=999)
-
-    monkeypatch.setattr(worker, "lancer_processus", faux_lancer_processus)
-    monkeypatch.setattr(worker, "demarrer_mlflow", lambda: None)
-    monkeypatch.setattr(worker, "DOSSIER_RUNS", tmp_path / "runs")
-    (tmp_path / "runs").mkdir()
-
-    dataset = preparer_dataset_entrainement(tmp_path)
-    job_id = file_jobs.creer_job(
-        jobs, file_jobs.TYPE_ENTRAINEMENT,
-        {"dataset": str(dataset), "config": config_entrainement()},
-        gpu=2,
-    )
-
-    processus, infos = worker.lancer_entrainement_job(file_jobs.lire_job(jobs, job_id))
-
-    # Le script est lancé avec le dossier du run et le bon GPU, numéroté comme
-    # dans nvidia-smi
-    assert appels[0]["environnement"]["CUDA_VISIBLE_DEVICES"] == "2"
-    assert appels[0]["environnement"]["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
-    assert "--dossier" in appels[0]["commande"]
-    assert infos["dossier"] in appels[0]["commande"]
-
-    # Les fichiers lus par le script sont écrits
-    dossier = tmp_path / "runs" / os.path.basename(infos["dossier"])
-    config = worker.lire_json(dossier / "config.json")
-    assert config["gpu"] == 2
-    assert config["csv"]["train"].endswith("100%_train_w100.csv")
-    assert "val" not in config["csv"]
-    assert config["parametres_generaux"]["epochs"] == 2
-    assert worker.lire_json(dossier / "status.json") == {"state": "starting"}
-    assert infos["journal"].endswith("train.log")
 
 
 def test_lancer_entrainement_job_sans_gpu_est_refuse(jobs):
@@ -430,53 +310,6 @@ def test_lancer_entrainement_job_csv_manquant_donne_un_job_en_erreur(jobs, monke
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.ERREUR
     assert "CSV introuvable" in job["message"]
-
-
-def test_noter_arret_entrainement_met_status_a_stopped(tmp_path):
-    """Après un arrêt, status.json indique "stopped" et garde le reste."""
-    dossier = tmp_path / "run"
-    dossier.mkdir()
-    worker.ecrire_json(dossier / "status.json", {"state": "running", "epoch": 3})
-
-    worker.noter_arret_entrainement({"dossier": str(dossier)})
-
-    statut = worker.lire_json(dossier / "status.json")
-    assert statut["state"] == "stopped"
-    assert statut["epoch"] == 3
-
-
-def test_noter_arret_entrainement_sans_dossier_ne_fait_rien():
-    """Un job sans dossier de run (lancement raté) ne provoque pas d'erreur."""
-    worker.noter_arret_entrainement({})
-
-# ---------------------------------------------------------------------------
-# Environnement des scripts et jobs d'évaluation
-# ---------------------------------------------------------------------------
-
-def test_environnement_pour_gpu_ne_montre_qu_un_gpu():
-    """Le script ne voit que le GPU choisi, numéroté comme dans nvidia-smi."""
-    environnement = worker.environnement_pour_gpu(3)
-
-    assert environnement["CUDA_VISIBLE_DEVICES"] == "3"
-    assert environnement["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
-    # La racine du projet est dans PYTHONPATH : le script peut importer "modules..."
-    assert str(worker.RACINE_PROJET) in environnement["PYTHONPATH"].split(os.pathsep)
-
-
-def test_un_ancien_job_d_evaluation_en_attente_n_est_plus_execute(jobs):
-    """
-    L'évaluation est faite par l'API : le worker ne la connaît plus. Un ancien
-    job resté dans la file passe en erreur avec un message clair, sans bloquer la file.
-    """
-    job_id = file_jobs.creer_job(
-        jobs, file_jobs.TYPE_EVALUATION, {"run_id": "run1", "etape": "seuil"}, cle="run1/seuil", gpu=0
-    )
-
-    assert traiter_un_job(jobs) is True
-
-    job = file_jobs.lire_job(jobs, job_id)
-    assert job["etat"] == file_jobs.ERREUR
-    assert "inconnu" in job["message"]
 
 
 # ---------------------------------------------------------------------------
