@@ -4,3 +4,4 @@ pytest                  # tests unitaires
 pytest-cov              # couverture de code
 mongomock               # mock pour MongoDB
 httpx                   # nécessaire au TestClient de FastAPI (tests de l'API)
+pre-commit              # contrôles lancés avant chaque commit (ruff, detect-secrets)

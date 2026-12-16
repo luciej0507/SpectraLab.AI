@@ -170,3 +170,31 @@ jobs:
       #    requirements-ml.txt n'est pas vérifié ici (index PyTorch particulier).
       - name: Chercher les failles connues
         run: pip-audit -r requirements.txt -r requirements-api.txt -r requirements-dev.txt --no-deps
+
+  # Sixième job : recherche de secrets (mot de passe, clé, jeton) oubliés dans le
+  # code. C'est la même vérification que le contrôle "detect-secrets" lancé
+  # avant chaque commit, mais côté GitHub : elle ne peut pas être contournée.
+  # Les faux positifs connus (mots de passe factices des tests) sont listés
+  # dans le fichier .secrets.baseline.
+  secrets:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1) Télécharge le code du dépôt sur la machine
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      # 2) Installe Python 3.12
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 3) Installe detect-secrets (même version que dans .pre-commit-config.yaml)
+      - name: Installer detect-secrets
+        run: pip install detect-secrets==1.5.0
+
+      # 4) Analyse tous les fichiers suivis par Git. L'étape devient rouge si un
+      #    secret qui n'est pas dans .secrets.baseline est trouvé.
+      - name: Chercher les secrets
+        run: git ls-files -z | xargs -0 detect-secrets-hook --baseline .secrets.baseline
