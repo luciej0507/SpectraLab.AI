@@ -124,6 +124,17 @@ def test_arreter(monkeypatch, entete):
     assert reponse.json()["arret_demande"] is True
 
 
+def test_figure(monkeypatch, entete):
+    """La route renvoie l'image PNG de la figure."""
+    monkeypatch.setattr(mlflow_run, "lire_figure", lambda run_id, etape: b"png")
+
+    reponse = client.get("/evaluation/abc/figure/test", headers=entete)
+
+    assert reponse.status_code == 200
+    assert reponse.headers["content-type"] == "image/png"
+    assert reponse.content == b"png"
+
+
 def test_figure_introuvable_ne_donne_aucun_detail_interne(monkeypatch, entete):
     def absente(run_id, etape):
         raise FileNotFoundError("/chemin/secret/du/serveur")

@@ -428,6 +428,7 @@ def faux_script(code_python, tmp_path, dossier=None):
     return _lancer
 
 
+@pytest.mark.integration
 def test_patching_de_bout_en_bout(jobs, monkeypatch, tmp_path):
     """L'application dépose le job, le worker l'exécute, l'application voit "termine"."""
     monkeypatch.setattr(worker, "lancer_patching_job", faux_script("pass", tmp_path))
@@ -441,6 +442,7 @@ def test_patching_de_bout_en_bout(jobs, monkeypatch, tmp_path):
     assert etape_patching.etat_job(DATASET)["etat"] == "termine"
 
 
+@pytest.mark.integration
 def test_arret_d_entrainement_de_bout_en_bout(jobs, monkeypatch, tmp_path):
     """
     L'application demande l'arrêt, le worker arrête le script et clôture le

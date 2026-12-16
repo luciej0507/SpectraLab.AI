@@ -192,6 +192,24 @@ Pour lancer les tests :
 python -m pytest -q --cov=modules
 ```
 
+Pour lancer seulement les tests d'intégration, ou seulement les tests unitaires :
+
+```bash
+python -m pytest -m integration
+python -m pytest -m "not integration"
+```
+
+## Contrôles avant chaque commit (pre-commit)
+
+Deux contrôles se lancent automatiquement à chaque `git commit` (y compris avec le bouton Commit de VS Code) : `ruff` (qualité du code) et `detect-secrets` (aucun mot de passe ni clé dans le code). À installer une seule fois par copie du dépôt :
+
+```bash
+pip install -r requirements-dev.txt
+pre-commit install
+```
+
+Pour les lancer à la main sur tous les fichiers : `pre-commit run --all-files`. Quand un contrôle refuse le commit, lire le message, corriger, ajouter à nouveau les fichiers modifiés (`git add`), puis refaire le commit. Détails dans `docs/ci.md`.
+
 ## Vérification automatique
 
 À chaque push sur GitHub, les tests sont lancés et les images Docker sont construites pour vérifier qu'elles fonctionnent. Le détail est dans `docs/ci.md`.

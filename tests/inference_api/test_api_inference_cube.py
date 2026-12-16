@@ -165,6 +165,21 @@ def test_arreter(monkeypatch, entete):
 # Carte
 # ---------------------------------------------------------------------------
 
+def test_carte(monkeypatch, entete):
+    """La route renvoie l'image PNG de la carte du dernier cube analysé."""
+    monkeypatch.setattr(modeles.calculs, "lire_carte_cube", lambda run_id: b"png")
+
+    reponse = client.get("/inference/cube/abc/carte", headers=entete)
+
+    assert reponse.status_code == 200
+    assert reponse.headers["content-type"] == "image/png"
+    assert reponse.content == b"png"
+
+
+# ---------------------------------------------------------------------------
+# Carte
+# ---------------------------------------------------------------------------
+
 
 # ---------------------------------------------------------------------------
 # Vérification du cube (la vraie fonction modeles.verifier_cube)

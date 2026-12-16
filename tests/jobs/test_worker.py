@@ -95,6 +95,7 @@ def test_traiter_un_job_sur_une_file_vide_renvoie_false(jobs):
 # Résultat d'un job
 # ---------------------------------------------------------------------------
 
+@pytest.mark.integration
 def test_un_script_qui_reussit_donne_un_job_termine(jobs, monkeypatch, tmp_path):
     """Code de sortie 0 : le job est "termine", avec son pid et son journal."""
     monkeypatch.setattr(worker, "lancer_patching_job", faux_lancement("pass", tmp_path))
@@ -109,6 +110,7 @@ def test_un_script_qui_reussit_donne_un_job_termine(jobs, monkeypatch, tmp_path)
     assert job["termine_le"] is not None
 
 
+@pytest.mark.integration
 def test_un_script_qui_echoue_donne_un_job_en_erreur(jobs, monkeypatch, tmp_path):
     """Code de sortie différent de 0 : le job est "erreur", avec le code dans le message."""
     monkeypatch.setattr(
@@ -155,6 +157,7 @@ def test_un_type_de_job_inconnu_donne_un_job_en_erreur(jobs):
     assert "inconnu" in job["message"]
 
 
+@pytest.mark.integration
 def test_le_worker_enchaine_les_jobs_dans_l_ordre(jobs, monkeypatch, tmp_path):
     """Deux jobs en attente sont traités l'un après l'autre."""
     monkeypatch.setattr(worker, "lancer_patching_job", faux_lancement("pass", tmp_path))
@@ -199,6 +202,7 @@ def test_une_panne_de_mongodb_pendant_la_surveillance_ne_tue_pas_le_script(jobs,
 # Arrêt demandé
 # ---------------------------------------------------------------------------
 
+@pytest.mark.integration
 def test_un_arret_demande_arrete_vraiment_le_script(jobs, monkeypatch, tmp_path):
     """
     Le script dort 60 secondes. Avec l'arrêt demandé, le worker le tue vite,

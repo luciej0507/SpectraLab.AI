@@ -34,6 +34,12 @@ def entete():
 # ---------------------------------------------------------------------------
 
 
+def test_racine():
+    """La route racine répond, mais n'apparaît pas dans la documentation."""
+    assert client.get("/").status_code == 200
+    assert "/" not in client.get("/openapi.json").json()["paths"]
+
+
 def test_health():
     """La route /health répond "ok", sans jeton."""
     reponse = client.get("/health")
