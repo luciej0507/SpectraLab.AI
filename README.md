@@ -192,6 +192,13 @@ Pour lancer les tests :
 python -m pytest -q --cov=modules
 ```
 
+Pour lancer seulement les tests d'intégration, ou seulement les tests unitaires :
+
+```bash
+python -m pytest -m integration
+python -m pytest -m "not integration"
+```
+
 ## Vérification automatique
 
 À chaque push sur GitHub, les tests sont lancés et les images Docker sont construites pour vérifier qu'elles fonctionnent. Le détail est dans `docs/ci.md`.

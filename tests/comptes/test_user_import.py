@@ -221,6 +221,7 @@ def test_apply_actions_choix_de_l_admin():
 # Import complet, de bout en bout
 # ---------------------------------------------------------------------------
 
+@pytest.mark.integration
 def test_import_complet(users, creer_compte):
     """CSV, analyse, choix par défaut, puis création en base."""
     creer_compte("pmartin")
