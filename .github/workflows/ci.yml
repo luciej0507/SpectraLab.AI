@@ -116,3 +116,57 @@ jobs:
       #    elle est trop lourde pour cette machine.
       - name: Construire les images
         run: docker compose build streamlit mlflow
+
+  # Quatrième job : contrôle de qualité du code avec ruff.
+  # Il lit le code sans l'exécuter et signale les imports inutilisés, les noms
+  # non définis, etc. Les règles sont dans le fichier ruff.toml.
+  qualite:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1) Télécharge le code du dépôt sur la machine
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      # 2) Installe Python 3.12
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 3) Installe ruff (outil léger, sans les dépendances du projet)
+      - name: Installer ruff
+        run: pip install ruff
+
+      # 4) Vérifie tout le dépôt. Si ruff trouve un problème, cette étape devient rouge.
+      - name: Vérifier le code avec ruff
+        run: ruff check .
+
+  # Cinquième job : recherche de failles de sécurité connues dans les
+  # bibliothèques listées dans les fichiers requirements.
+  # Ce job n'est pas obligatoire pour fusionner dans main : une nouvelle faille
+  # peut être publiée du jour au lendemain, sans que le code ait changé.
+  securite:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1) Télécharge le code du dépôt sur la machine
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      # 2) Installe Python 3.12
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 3) Installe pip-audit
+      - name: Installer pip-audit
+        run: pip install pip-audit
+
+      # 4) Compare les versions des fichiers requirements à la base publique des
+      #    failles connues. "--no-deps" : on vérifie seulement les versions écrites
+      #    dans les fichiers, sans installer les paquets.
+      #    requirements-ml.txt n'est pas vérifié ici (index PyTorch particulier).
+      - name: Chercher les failles connues
+        run: pip-audit -r requirements.txt -r requirements-api.txt -r requirements-dev.txt --no-deps
