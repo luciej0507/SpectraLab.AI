@@ -1,6 +1,6 @@
 # Documentation de la chaîne d'intégration continue (CI)
 
-Projet : application SpectraVision (LabISEN, imagerie hyperspectrale).
+Projet : application SpectraLab.IA (LabISEN, imagerie hyperspectrale).
 Dernière mise à jour : 16/12/2026.
 
 ## 1. Objectif
@@ -222,7 +222,7 @@ Le contrôle `docker` peut être ajouté de la même façon aux contrôles oblig
 - Les tests du modèle vérifient son entrée et sa sortie sur des données artificielles, pas la qualité d'un modèle réel.
 - Les contrôles avant commit (`pre-commit`) sont locaux : ils doivent être installés sur chaque copie du dépôt et peuvent être contournés (`git commit --no-verify`). Les jobs `qualite` et `secrets` de la CI refont les mêmes vérifications côté GitHub.
 - Le contrôle de qualité utilise seulement les règles de base de `ruff` (pas de règles de style ni de longueur de ligne). `pip-audit` ne vérifie pas encore `requirements-ml.txt`, et `bandit` n'est pas utilisé (voir la justification en section 2).
-- La chaîne vérifie seulement que les images `streamlit` et `mlflow` se construisent. Elle ne construit pas l'image du worker et ne publie aucune image : la livraison continue de l'application fait l'objet d'un document séparé (compétence C19).
+- La chaîne vérifie seulement que les images `streamlit` et `mlflow` se construisent. Elle ne construit pas l'image du worker et ne publie aucune image : la livraison continue de l'application fait l'objet d'un document séparé, `docs/cd.md` (compétence C19).
 
 ## 12. Accessibilité du document
 

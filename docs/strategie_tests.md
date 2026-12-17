@@ -1,7 +1,6 @@
 # Stratégie de test du modèle
 
-Projet : application SpectraVision (LabISEN, imagerie hyperspectrale).
-Compétence visée : C12, tests automatisés du modèle d'IA.
+Projet : application SpectraLab.IA (LabISEN, imagerie hyperspectrale).
 Dernière mise à jour : 16/12/2026.
 
 ## 1. Objectif
