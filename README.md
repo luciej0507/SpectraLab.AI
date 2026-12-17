@@ -213,3 +213,7 @@ Pour les lancer à la main sur tous les fichiers : `pre-commit run --all-files`.
 ## Vérification automatique
 
 À chaque push sur GitHub, les tests sont lancés et les images Docker sont construites pour vérifier qu'elles fonctionnent. Le détail est dans `docs/ci.md`.
+
+## Livraison des images
+
+Quand la CI réussit sur `main`, les images Docker sont publiées sur GHCR (le registre d'images de GitHub) avec un numéro de version, et une release GitHub est créée. Pour installer une version publiée sur une machine (ou revenir à une version précédente), utiliser `docker-compose.prod.yml`. Le détail, y compris la configuration des secrets GitHub, est dans `docs/cd.md`.

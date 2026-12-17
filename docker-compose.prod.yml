@@ -1,0 +1,39 @@
+# Mode livraison : les containers utilisent les images publiées sur GHCR
+# (le registre d'images de GitHub) par la chaîne de livraison continue
+# (.github/workflows/cd.yml), au lieu de construire les images à partir du code.
+#
+# Ce fichier complète docker-compose.yml, il ne le remplace pas.
+#
+# Dans le fichier .env, ajouter :
+#   REGISTRE_IMAGES=ghcr.io/identifiant_github_en_minuscules
+#   IMAGE_TAG=build-12        (facultatif : "latest" par défaut)
+#
+# Si les images sont privées, se connecter une fois à GHCR avec un jeton
+# personnel GitHub qui a le droit "read:packages" :
+#   echo "LE_JETON" | docker login ghcr.io -u identifiant_github --password-stdin
+#
+# Installer ou mettre à jour :
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build
+#
+# Retour arrière : mettre l'ancien numéro dans IMAGE_TAG (par exemple build-11),
+# puis relancer les deux commandes ci-dessus.
+#
+# ATTENTION : ne jamais ajouter l'option -v à "docker compose down" (elle
+# supprimerait la base de données). Ne pas relancer les containers pendant un
+# entraînement : le calcul serait interrompu.
+
+services:
+
+  mlflow:
+    image: ${REGISTRE_IMAGES:?REGISTRE_IMAGES manquant dans .env}/spectralab-mlflow:${IMAGE_TAG:-latest}
+
+  streamlit:
+    image: ${REGISTRE_IMAGES:?REGISTRE_IMAGES manquant dans .env}/spectralab-app:${IMAGE_TAG:-latest}
+
+  # Le worker et l'API partagent la même image "ml"
+  worker:
+    image: ${REGISTRE_IMAGES:?REGISTRE_IMAGES manquant dans .env}/spectralab-ml:${IMAGE_TAG:-latest}
+
+  api:
+    image: ${REGISTRE_IMAGES:?REGISTRE_IMAGES manquant dans .env}/spectralab-ml:${IMAGE_TAG:-latest}
