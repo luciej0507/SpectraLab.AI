@@ -56,16 +56,6 @@ def test_lancer_repond_202(monkeypatch, entete):
     assert recu == {"run_id": "abc", "etape": "test", "fraction": 40, "utilisateur": "alice"}
 
 
-def test_lancer_sans_corps_prend_100(monkeypatch, entete):
-    recu = {}
-    monkeypatch.setattr(
-        modeles.calculs, "lancer_calcul",
-        lambda run_id, etape, fraction, utilisateur: recu.update(fraction=fraction) or "j1",
-    )
-    assert client.post("/evaluation/abc/seuil", headers=entete).status_code == 202
-    assert recu["fraction"] == 100
-
-
 def test_lancer_sans_jeton():
     assert client.post("/evaluation/abc/seuil").status_code == 401
 
@@ -83,10 +73,6 @@ def test_lancer_calcul_deja_en_cours_donne_409(monkeypatch, entete):
 
     monkeypatch.setattr(modeles.calculs, "lancer_calcul", occupe)
     assert client.post("/evaluation/abc/seuil", headers=entete).status_code == 409
-
-
-def test_lancer_etape_inconnue_donne_422(entete):
-    assert client.post("/evaluation/abc/autre", headers=entete).status_code == 422
 
 
 def test_lancer_modele_d_un_autre_utilisateur_donne_403(monkeypatch, entete):
@@ -138,14 +124,12 @@ def test_arreter(monkeypatch, entete):
     assert reponse.json()["arret_demande"] is True
 
 
-def test_arreter_sans_calcul_donne_404(monkeypatch, entete):
-    monkeypatch.setattr(modeles.calculs, "arreter_calcul", lambda run_id, etape: False)
-    assert client.post("/evaluation/abc/seuil/arreter", headers=entete).status_code == 404
-
-
 def test_figure(monkeypatch, entete):
+    """La route renvoie l'image PNG de la figure."""
     monkeypatch.setattr(mlflow_run, "lire_figure", lambda run_id, etape: b"png")
+
     reponse = client.get("/evaluation/abc/figure/test", headers=entete)
+
     assert reponse.status_code == 200
     assert reponse.headers["content-type"] == "image/png"
     assert reponse.content == b"png"

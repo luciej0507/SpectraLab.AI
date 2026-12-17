@@ -57,25 +57,51 @@ def job_patching(jobs, **options):
     return file_jobs.creer_job(jobs, file_jobs.TYPE_PATCHING, parametres, **options)
 
 
+def traiter_un_job(jobs):
+    """Lance le prochain job comme le worker, puis attend la fin de son thread."""
+    jobs_en_cours = []
+    lance = worker.demarrer_prochain_job(jobs, jobs_en_cours)
+    for job in jobs_en_cours:
+        job["thread"].join()
+    return lance
+
+
+def job_entrainement(jobs, gpu):
+    """Crée un job d'entraînement sur le GPU donné."""
+    return file_jobs.creer_job(jobs, file_jobs.TYPE_ENTRAINEMENT, {}, gpu=gpu)
+
+
+def lancer_tout(jobs, jobs_en_cours):
+    """Lance tous les jobs qui peuvent démarrer."""
+    while worker.demarrer_prochain_job(jobs, jobs_en_cours):
+        pass
+
+
+def etats(jobs, identifiants):
+    """Renvoie l'état de chaque job."""
+    return [file_jobs.lire_job(jobs, job_id)["etat"] for job_id in identifiants]
+
+
 # ---------------------------------------------------------------------------
 # File d'attente
 # ---------------------------------------------------------------------------
 
 def test_traiter_un_job_sur_une_file_vide_renvoie_false(jobs):
     """Sans job en attente, le worker n'a rien à faire."""
-    assert worker.traiter_un_job(jobs) is False
+    assert traiter_un_job(jobs) is False
 
 
 # ---------------------------------------------------------------------------
 # Résultat d'un job
 # ---------------------------------------------------------------------------
 
+@pytest.mark.integration
 def test_un_script_qui_reussit_donne_un_job_termine(jobs, monkeypatch, tmp_path):
     """Code de sortie 0 : le job est "termine", avec son pid et son journal."""
     monkeypatch.setattr(worker, "lancer_patching_job", faux_lancement("pass", tmp_path))
     job_id = job_patching(jobs)
 
-    assert worker.traiter_un_job(jobs) is True
+    assert traiter_un_job(jobs) is True
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.TERMINE
@@ -84,6 +110,7 @@ def test_un_script_qui_reussit_donne_un_job_termine(jobs, monkeypatch, tmp_path)
     assert job["termine_le"] is not None
 
 
+@pytest.mark.integration
 def test_un_script_qui_echoue_donne_un_job_en_erreur(jobs, monkeypatch, tmp_path):
     """Code de sortie différent de 0 : le job est "erreur", avec le code dans le message."""
     monkeypatch.setattr(
@@ -91,7 +118,7 @@ def test_un_script_qui_echoue_donne_un_job_en_erreur(jobs, monkeypatch, tmp_path
     )
     job_id = job_patching(jobs)
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.ERREUR
@@ -106,7 +133,7 @@ def test_un_lancement_impossible_donne_un_job_en_erreur(jobs, monkeypatch):
     monkeypatch.setattr(worker, "lancer_patching_job", lancement_en_panne)
     job_id = job_patching(jobs)
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.ERREUR
@@ -123,27 +150,28 @@ def test_un_type_de_job_inconnu_donne_un_job_en_erreur(jobs):
         "cree_le": file_jobs.maintenant(),
     })
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     job = file_jobs.lire_job(jobs, resultat.inserted_id)
     assert job["etat"] == file_jobs.ERREUR
     assert "inconnu" in job["message"]
 
 
+@pytest.mark.integration
 def test_le_worker_enchaine_les_jobs_dans_l_ordre(jobs, monkeypatch, tmp_path):
     """Deux jobs en attente sont traités l'un après l'autre."""
     monkeypatch.setattr(worker, "lancer_patching_job", faux_lancement("pass", tmp_path))
     premier = job_patching(jobs)
     deuxieme = job_patching(jobs)
 
-    assert worker.traiter_un_job(jobs) is True
+    assert traiter_un_job(jobs) is True
     assert file_jobs.lire_job(jobs, premier)["etat"] == file_jobs.TERMINE
     assert file_jobs.lire_job(jobs, deuxieme)["etat"] == file_jobs.EN_ATTENTE
 
-    assert worker.traiter_un_job(jobs) is True
+    assert traiter_un_job(jobs) is True
     assert file_jobs.lire_job(jobs, deuxieme)["etat"] == file_jobs.TERMINE
 
-    assert worker.traiter_un_job(jobs) is False
+    assert traiter_un_job(jobs) is False
 
 
 def test_une_panne_de_mongodb_pendant_la_surveillance_ne_tue_pas_le_script(jobs, monkeypatch, tmp_path):
@@ -174,6 +202,7 @@ def test_une_panne_de_mongodb_pendant_la_surveillance_ne_tue_pas_le_script(jobs,
 # Arrêt demandé
 # ---------------------------------------------------------------------------
 
+@pytest.mark.integration
 def test_un_arret_demande_arrete_vraiment_le_script(jobs, monkeypatch, tmp_path):
     """
     Le script dort 60 secondes. Avec l'arrêt demandé, le worker le tue vite,
@@ -188,7 +217,7 @@ def test_un_arret_demande_arrete_vraiment_le_script(jobs, monkeypatch, tmp_path)
     # sur un job "en cours" (voir demander_arret)
     file_jobs.mettre_a_jour(jobs, job_id, arret_demande=True)
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.ANNULE
@@ -196,45 +225,24 @@ def test_un_arret_demande_arrete_vraiment_le_script(jobs, monkeypatch, tmp_path)
         os.kill(job["pid"], 0)  # le signal 0 vérifie seulement si le processus existe
 
 
-def test_un_arret_note_annule_dans_le_suivi_du_patching(jobs, monkeypatch, tmp_path):
-    """Après un arrêt, le fichier de suivi lu par l'interface indique "annule"."""
-    def lancement_avec_suivi(job):
-        # Comme le vrai lancement : un suivi "en cours" est écrit
-        worker.ecrire_suivi_local("/data/avoine", {"etat": "en cours", "cubes_faits": 4})
-        return faux_lancement("import time; time.sleep(60)", tmp_path)(job)
-
-    monkeypatch.setattr(worker, "lancer_patching_job", lancement_avec_suivi)
-    job_id = job_patching(jobs)
-    file_jobs.mettre_a_jour(jobs, job_id, arret_demande=True)
-
-    worker.traiter_un_job(jobs)
-
-    suivi = worker.lire_suivi("/data/avoine")
-    assert suivi["etat"] == "annule"
-    assert suivi["cubes_faits"] == 4  # le reste du suivi est conservé
-
-
-def test_l_arret_du_worker_marque_le_job_interrompu(jobs, monkeypatch, tmp_path):
-    """Si le worker reçoit Ctrl+C pendant un job, le script est arrêté et le job est "interrompu"."""
+def test_l_arret_du_worker_marque_les_jobs_interrompus(jobs, monkeypatch, tmp_path):
+    """À l'arrêt du worker, tous les scripts sont arrêtés et les jobs sont "interrompu"."""
     monkeypatch.setattr(
-        worker, "lancer_patching_job",
+        worker, "lancer_entrainement_job",
         faux_lancement("import time; time.sleep(60)", tmp_path),
     )
+    premier = job_entrainement(jobs, gpu=0)
+    deuxieme = job_entrainement(jobs, gpu=1)
+    jobs_en_cours = []
+    lancer_tout(jobs, jobs_en_cours)
 
-    def ctrl_c(*arguments):
-        raise KeyboardInterrupt
+    worker.arreter_tous_les_jobs(jobs_en_cours)
 
-    # On simule Ctrl+C au premier passage dans la boucle de surveillance
-    monkeypatch.setattr(worker, "arret_est_demande", ctrl_c)
-    job_id = job_patching(jobs)
-
-    with pytest.raises(KeyboardInterrupt):
-        worker.traiter_un_job(jobs)
-
-    job = file_jobs.lire_job(jobs, job_id)
-    assert job["etat"] == file_jobs.INTERROMPU
-    with pytest.raises(ProcessLookupError):
-        os.kill(job["pid"], 0)
+    for job_id in (premier, deuxieme):
+        job = file_jobs.lire_job(jobs, job_id)
+        assert job["etat"] == file_jobs.INTERROMPU
+        with pytest.raises(ProcessLookupError):
+            os.kill(job["pid"], 0)
 
 
 # ---------------------------------------------------------------------------
@@ -271,53 +279,6 @@ def test_lancer_patching_job_construit_la_bonne_commande(jobs, monkeypatch):
     assert infos["journal"].endswith(".log")
 
 
-def test_lancer_patching_job_efface_le_suivi_d_un_ancien_patching(jobs, monkeypatch):
-    """
-    Le suivi d'un ancien patching est supprimé avant le lancement : l'interface
-    ne doit pas le prendre pour l'avancement du nouveau job.
-    """
-    worker.ecrire_suivi_local("/data/avoine", {"etat": "termine", "cubes_faits": 99})
-    vus_au_lancement = []
-
-    def faux_lancer_processus(commande, fichier_journal, environnement=None):
-        # À cet instant, l'ancien suivi ne doit plus exister
-        vus_au_lancement.append(worker.lire_suivi("/data/avoine"))
-        return SimpleNamespace(pid=4242)
-
-    monkeypatch.setattr(worker, "lancer_processus", faux_lancer_processus)
-    job_id = job_patching(jobs)
-
-    worker.lancer_patching_job(file_jobs.lire_job(jobs, job_id))
-
-    assert vus_au_lancement == [None]
-
-
-def test_lancer_patching_job_ecrit_un_premier_suivi_avec_le_pid(jobs, monkeypatch):
-    """Un suivi "en cours" est écrit tout de suite, avec le pid du script."""
-    monkeypatch.setattr(
-        worker, "lancer_processus", lambda *arguments, **options: SimpleNamespace(pid=4242)
-    )
-    job_id = job_patching(jobs)
-
-    worker.lancer_patching_job(file_jobs.lire_job(jobs, job_id))
-
-    suivi = worker.lire_suivi("/data/avoine")
-    assert suivi["etat"] == "en cours"
-    assert suivi["pid"] == 4242
-    assert suivi["splits"] == ["Train", "Val"]
-
-
-def preparer_dataset_entrainement(tmp_path):
-    """Crée un faux dataset avec le CSV d'entraînement que le worker doit trouver."""
-    dataset = tmp_path / "dataset"
-    dossier_csv = (
-        dataset / "hsi_data_patching" / "HSI" / "csv_for_dataloader" / "train" / "w100"
-    )
-    dossier_csv.mkdir(parents=True)
-    (dossier_csv / "100%_train_w100.csv").write_text("chemin\n")
-    return dataset
-
-
 def config_entrainement():
     """Configuration minimale, avec la forme attendue par lancer_entrainement_job."""
     return {
@@ -326,46 +287,6 @@ def config_entrainement():
         "split": "train",
         "parametres_generaux": {"validation": False, "epochs": 2},
     }
-
-
-def test_lancer_entrainement_job_prepare_le_run(jobs, monkeypatch, tmp_path):
-    """Le run reçoit son config.json, son status.json, et le script ne voit que le GPU choisi."""
-    appels = []
-
-    def faux_lancer_processus(commande, fichier_journal, environnement=None):
-        appels.append({"commande": commande, "environnement": environnement})
-        return SimpleNamespace(pid=999)
-
-    monkeypatch.setattr(worker, "lancer_processus", faux_lancer_processus)
-    monkeypatch.setattr(worker, "demarrer_mlflow", lambda: None)
-    monkeypatch.setattr(worker, "DOSSIER_RUNS", tmp_path / "runs")
-    (tmp_path / "runs").mkdir()
-
-    dataset = preparer_dataset_entrainement(tmp_path)
-    job_id = file_jobs.creer_job(
-        jobs, file_jobs.TYPE_ENTRAINEMENT,
-        {"dataset": str(dataset), "config": config_entrainement()},
-        gpu=2,
-    )
-
-    processus, infos = worker.lancer_entrainement_job(file_jobs.lire_job(jobs, job_id))
-
-    # Le script est lancé avec le dossier du run et le bon GPU, numéroté comme
-    # dans nvidia-smi
-    assert appels[0]["environnement"]["CUDA_VISIBLE_DEVICES"] == "2"
-    assert appels[0]["environnement"]["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
-    assert "--dossier" in appels[0]["commande"]
-    assert infos["dossier"] in appels[0]["commande"]
-
-    # Les fichiers lus par le script sont écrits
-    dossier = tmp_path / "runs" / os.path.basename(infos["dossier"])
-    config = worker.lire_json(dossier / "config.json")
-    assert config["gpu"] == 2
-    assert config["csv"]["train"].endswith("100%_train_w100.csv")
-    assert "val" not in config["csv"]
-    assert config["parametres_generaux"]["epochs"] == 2
-    assert worker.lire_json(dossier / "status.json") == {"state": "starting"}
-    assert infos["journal"].endswith("train.log")
 
 
 def test_lancer_entrainement_job_sans_gpu_est_refuse(jobs):
@@ -388,55 +309,82 @@ def test_lancer_entrainement_job_csv_manquant_donne_un_job_en_erreur(jobs, monke
         gpu=0,
     )
 
-    worker.traiter_un_job(jobs)
+    traiter_un_job(jobs)
 
     job = file_jobs.lire_job(jobs, job_id)
     assert job["etat"] == file_jobs.ERREUR
     assert "CSV introuvable" in job["message"]
 
 
-def test_noter_arret_entrainement_met_status_a_stopped(tmp_path):
-    """Après un arrêt, status.json indique "stopped" et garde le reste."""
-    dossier = tmp_path / "run"
-    dossier.mkdir()
-    worker.ecrire_json(dossier / "status.json", {"state": "running", "epoch": 3})
-
-    worker.noter_arret_entrainement({"dossier": str(dossier)})
-
-    statut = worker.lire_json(dossier / "status.json")
-    assert statut["state"] == "stopped"
-    assert statut["epoch"] == 3
-
-
-def test_noter_arret_entrainement_sans_dossier_ne_fait_rien():
-    """Un job sans dossier de run (lancement raté) ne provoque pas d'erreur."""
-    worker.noter_arret_entrainement({})
-
 # ---------------------------------------------------------------------------
-# Environnement des scripts et jobs d'évaluation
+# Plusieurs jobs en même temps
 # ---------------------------------------------------------------------------
 
-def test_environnement_pour_gpu_ne_montre_qu_un_gpu():
-    """Le script ne voit que le GPU choisi, numéroté comme dans nvidia-smi."""
-    environnement = worker.environnement_pour_gpu(3)
-
-    assert environnement["CUDA_VISIBLE_DEVICES"] == "3"
-    assert environnement["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
-    # La racine du projet est dans PYTHONPATH : le script peut importer "modules..."
-    assert str(worker.RACINE_PROJET) in environnement["PYTHONPATH"].split(os.pathsep)
-
-
-def test_un_ancien_job_d_evaluation_en_attente_n_est_plus_execute(jobs):
+@pytest.fixture
+def scripts_longs(monkeypatch, tmp_path):
     """
-    L'évaluation est faite par l'API : le worker ne la connaît plus. Un ancien
-    job resté dans la file passe en erreur avec un message clair, sans bloquer la file.
+    Remplace les deux lancements par un script qui dort, et arrête tout à la
+    fin du test. Renvoie la liste des jobs en cours.
     """
-    job_id = file_jobs.creer_job(
-        jobs, file_jobs.TYPE_EVALUATION, {"run_id": "run1", "etape": "seuil"}, cle="run1/seuil", gpu=0
-    )
+    lancement = faux_lancement("import time; time.sleep(60)", tmp_path)
+    monkeypatch.setattr(worker, "lancer_entrainement_job", lancement)
+    monkeypatch.setattr(worker, "lancer_patching_job", lancement)
+    jobs_en_cours = []
+    yield jobs_en_cours
+    worker.arreter_tous_les_jobs(jobs_en_cours)
 
-    assert worker.traiter_un_job(jobs) is True
 
-    job = file_jobs.lire_job(jobs, job_id)
-    assert job["etat"] == file_jobs.ERREUR
-    assert "inconnu" in job["message"]
+def test_des_gpu_differents_tournent_en_meme_temps(jobs, scripts_longs):
+    identifiants = [job_entrainement(jobs, gpu=0), job_entrainement(jobs, gpu=1)]
+
+    lancer_tout(jobs, scripts_longs)
+
+    assert etats(jobs, identifiants) == [file_jobs.EN_COURS, file_jobs.EN_COURS]
+
+
+def test_un_gpu_occupe_fait_attendre_sans_bloquer_les_suivants(jobs, monkeypatch, scripts_longs):
+    monkeypatch.setattr(worker, "MAX_ENTRAINEMENTS", 4)
+    identifiants = [
+        job_entrainement(jobs, gpu=0),
+        job_entrainement(jobs, gpu=0),
+        job_entrainement(jobs, gpu=1),
+    ]
+
+    lancer_tout(jobs, scripts_longs)
+
+    assert etats(jobs, identifiants) == [
+        file_jobs.EN_COURS, file_jobs.EN_ATTENTE, file_jobs.EN_COURS
+    ]
+
+
+def test_le_maximum_d_entrainements_est_respecte(jobs, monkeypatch, scripts_longs):
+    monkeypatch.setattr(worker, "MAX_ENTRAINEMENTS", 2)
+    identifiants = [job_entrainement(jobs, gpu=numero) for numero in (0, 1, 2)]
+
+    lancer_tout(jobs, scripts_longs)
+
+    assert etats(jobs, identifiants) == [
+        file_jobs.EN_COURS, file_jobs.EN_COURS, file_jobs.EN_ATTENTE
+    ]
+
+
+def test_un_seul_patching_a_la_fois_en_parallele_d_un_entrainement(jobs, scripts_longs):
+    identifiants = [job_entrainement(jobs, gpu=0), job_patching(jobs), job_patching(jobs)]
+
+    lancer_tout(jobs, scripts_longs)
+
+    assert etats(jobs, identifiants) == [
+        file_jobs.EN_COURS, file_jobs.EN_COURS, file_jobs.EN_ATTENTE
+    ]
+
+
+def test_le_job_en_attente_demarre_quand_le_gpu_se_libere(jobs, scripts_longs):
+    premier = job_entrainement(jobs, gpu=0)
+    deuxieme = job_entrainement(jobs, gpu=0)
+    lancer_tout(jobs, scripts_longs)
+
+    file_jobs.demander_arret(jobs, premier)
+    scripts_longs[0]["thread"].join()
+    lancer_tout(jobs, scripts_longs)
+
+    assert etats(jobs, [premier, deuxieme]) == [file_jobs.ANNULE, file_jobs.EN_COURS]

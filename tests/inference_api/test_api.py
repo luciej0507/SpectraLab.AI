@@ -33,6 +33,7 @@ def entete():
 # GET / et GET /health
 # ---------------------------------------------------------------------------
 
+
 def test_racine():
     """La route racine répond, mais n'apparaît pas dans la documentation."""
     assert client.get("/").status_code == 200
@@ -73,9 +74,3 @@ def test_evaluation_run_introuvable(monkeypatch, entete):
     assert reponse.status_code == 404
     assert "introuvable" in reponse.json()["detail"]
     assert "inconnu" not in reponse.json()["detail"]    # pas de détail interne
-
-
-def test_les_anciennes_routes_du_seuil_n_existent_plus():
-    """Le calcul du seuil se fait dans le worker : l'API n'a plus ces routes."""
-    assert client.post("/seuil/run1/calculer").status_code == 404
-    assert client.get("/seuil/run1").status_code == 404

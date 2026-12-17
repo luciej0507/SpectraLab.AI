@@ -1,0 +1,13 @@
+# Dépendances de la CI pour les tests du modèle (patching et entraînement).
+#
+# Mêmes versions que requirements-ml.txt (celui du serveur GPU), mais torch et
+# torchvision viennent de l'index CPU de PyTorch : pas de CUDA, donc un
+# téléchargement bien plus léger sur la machine GitHub.
+#   pip install -r requirements-ci-ml.txt
+-r requirements-dev.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.10.0+cpu
+torchvision==0.25.0+cpu
+anomalib==2.3.2
+lightning==2.6.1
+mlflow==3.14.0

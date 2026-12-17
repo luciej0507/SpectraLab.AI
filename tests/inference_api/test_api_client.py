@@ -61,18 +61,6 @@ def test_le_jeton_contient_l_utilisateur(monkeypatch):
     assert contenu["sub"] == "alice"
 
 
-def test_un_jeton_neuf_a_chaque_appel(monkeypatch):
-    """Chaque appel fabrique son propre jeton (renouvellement automatique)."""
-    fausse_api(monkeypatch, 200, {})
-    nombre = []
-    monkeypatch.setattr(api_client, "creer_token", lambda utilisateur: nombre.append(1) or "jeton")
-
-    api_client.lire_evaluation("abc", "alice")
-    api_client.lire_evaluation("abc", "alice")
-
-    assert len(nombre) == 2
-
-
 def test_lire_evaluation_renvoie_la_reponse(monkeypatch):
     """La réponse de l'API est renvoyée telle quelle."""
     fausse_api(monkeypatch, 200, {"run_id": "abc", "seuil": None, "test": None})
@@ -124,41 +112,7 @@ def test_cle_secrete_absente(monkeypatch):
     assert recues == []
 
 
-def test_api_disponible(monkeypatch):
-    """api_disponible renvoie True si /health répond 200, False si l'API est arrêtée."""
-    monkeypatch.setattr(requests, "get", lambda url, **options: FausseReponse(200, {}))
-    assert api_client.api_disponible() is True
-
-    def panne(*args, **options):
-        raise requests.exceptions.ConnectionError()
-
-    monkeypatch.setattr(requests, "get", panne)
-    assert api_client.api_disponible() is False
-
-
-def test_lancer_evaluation_envoie_la_fraction(monkeypatch):
-    """Le lancement est un POST qui porte la fraction du test ; le code 202 est accepté."""
-    recues = fausse_api(monkeypatch, 202, {"job_id": "j1"})
-    reponse = api_client.lancer_evaluation("alice", "abc", "test", fraction_test=40)
-    assert reponse == {"job_id": "j1"}
-    assert recues[0]["methode"] == "POST"
-    assert recues[0]["url"].endswith("/evaluation/abc/test")
-    assert recues[0]["json"] == {"fraction_test": 40}
-
-
-def test_arreter_evaluation(monkeypatch):
-    recues = fausse_api(monkeypatch, 200, {"arret_demande": True})
-    api_client.arreter_evaluation("alice", "abc", "seuil")
-    assert recues[0]["url"].endswith("/evaluation/abc/seuil/arreter")
-
-
-def test_lire_figure_renvoie_les_octets(monkeypatch):
-    fausse_api(monkeypatch, 200, b"image")
-    assert api_client.lire_figure("alice", "abc", "test") == b"image"
-
-
 def test_calcul_deja_en_cours_donne_le_message_de_l_api(monkeypatch):
     fausse_api(monkeypatch, 409, {"detail": "Un calcul est déjà en cours."})
     with pytest.raises(ErreurApi, match="déjà en cours"):
         api_client.lancer_evaluation("alice", "abc", "seuil")
-

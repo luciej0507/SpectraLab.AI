@@ -4,8 +4,6 @@ avec le rôle user. Les autres sections (Acquisition, Gestion des BDD,
 Apprentissage) sont dans les pages 4a, 4b et 4c.
 """
 
-import streamlit as st
-
 from modules.comptes.auth import require_role
 from ui.accueil_user import afficher_accueil
 from ui.sidebar import render_sidebar

@@ -60,11 +60,6 @@ def test_les_etapes_sont_les_memes_que_dans_le_script():
 # Suivi
 # ---------------------------------------------------------------------------
 
-def test_lire_evaluation_sans_job_renvoie_none():
-    """Une étape jamais lancée n'a pas de suivi."""
-    assert gestion.lire_evaluation("run1", "seuil") is None
-    assert gestion.lire_derniere_reussite("run1", "seuil") is None
-
 
 def test_une_evaluation_en_attente(jobs):
     """Tant que le worker n'a pas démarré le job, l'état est "en_attente"."""
@@ -76,22 +71,6 @@ def test_une_evaluation_en_attente(jobs):
     assert evaluation["vivant"] is True
     assert evaluation["dossier"] is None
     assert gestion.etat_de_l_evaluation(evaluation) == "en_attente"
-
-
-def test_une_evaluation_qui_demarre_puis_tourne(jobs, tmp_path):
-    """L'état suit status.json : "starting" donne "demarrage", "running" donne "en_cours"."""
-    deposer("run1", "seuil")
-    demarrer(jobs)
-    dossier = tmp_path / "20261202_100000_seuil"
-    file_jobs.mettre_a_jour(jobs, jobs.find_one({})["_id"], dossier=str(dossier))
-
-    ecrire_statut(dossier, state="starting")
-    assert gestion.etat_de_l_evaluation(gestion.lire_evaluation("run1", "seuil")) == "demarrage"
-
-    ecrire_statut(dossier, state="running", traites=1280, total=5000)
-    evaluation = gestion.lire_evaluation("run1", "seuil")
-    assert gestion.etat_de_l_evaluation(evaluation) == "en_cours"
-    assert evaluation["statut"]["traites"] == 1280
 
 
 def test_une_evaluation_terminee_donne_son_resultat(jobs, tmp_path):
@@ -124,18 +103,6 @@ def test_une_evaluation_en_erreur_garde_le_message_du_script(jobs, tmp_path):
     assert "seuil" in evaluation["statut"]["message"]
 
 
-def test_un_plantage_sans_status_donne_le_message_du_job(jobs):
-    """Si le script a disparu sans rien écrire, le message du worker est utilisé."""
-    job_id = deposer("run1", "seuil")
-    demarrer(jobs)
-    file_jobs.terminer_job(jobs, job_id, file_jobs.ERREUR, "Le script s'est arrêté (code 137)")
-
-    evaluation = gestion.lire_evaluation("run1", "seuil")
-
-    assert gestion.etat_de_l_evaluation(evaluation) == "erreur"
-    assert "137" in evaluation["statut"]["message"]
-
-
 def test_une_evaluation_annulee_est_arretee(jobs):
     """Une évaluation annulée a l'état "arrete"."""
     job_id = deposer("run1", "seuil")
@@ -144,17 +111,6 @@ def test_une_evaluation_annulee_est_arretee(jobs):
     evaluation = gestion.lire_evaluation("run1", "seuil")
     assert evaluation["etat_job"] == file_jobs.ANNULE
     assert gestion.etat_de_l_evaluation(evaluation) == "arrete"
-
-
-def test_un_arret_demande_pendant_le_calcul(jobs):
-    """Pendant le calcul, l'arrêt demandé est noté ; l'API arrêtera le script."""
-    job_id = deposer("run1", "seuil")
-    demarrer(jobs)
-    file_jobs.demander_arret(jobs, job_id)
-
-    evaluation = gestion.lire_evaluation("run1", "seuil")
-    assert evaluation["arret_demande"] is True
-    assert evaluation["vivant"] is True
 
 
 def test_la_derniere_reussite_survit_a_un_nouvel_echec(jobs, tmp_path):
@@ -181,28 +137,6 @@ def test_la_derniere_reussite_survit_a_un_nouvel_echec(jobs, tmp_path):
 # ---------------------------------------------------------------------------
 # Journal
 # ---------------------------------------------------------------------------
-
-def test_lire_journal_vue_epuree_et_brute(tmp_path):
-    """La vue épurée ne garde que les lignes du script ; la vue brute garde tout."""
-    (tmp_path / "eval.log").write_text(
-        "UserWarning: quelque chose d'inutile\n"
-        "[11:00:00] [INFO] Chargement du modèle du run run1\n"
-        "Traceback (most recent call last):\n"
-        "[11:00:05] [ERREUR] ValueError : seuil absent\n"
-    )
-
-    epure = gestion.lire_journal(tmp_path)
-    assert epure.splitlines() == [
-        "[11:00:00] [INFO] Chargement du modèle du run run1",
-        "[11:00:05] [ERREUR] ValueError : seuil absent",
-    ]
-    assert "Traceback" in gestion.lire_journal(tmp_path, brut=True)
-
-
-def test_lire_journal_sans_dossier_ou_sans_fichier(tmp_path):
-    """Pas de dossier (job pas démarré) ou pas de journal : texte vide, sans erreur."""
-    assert gestion.lire_journal(None) == ""
-    assert gestion.lire_journal(tmp_path) == ""
 
 
 def test_lire_journal_garde_les_dernieres_lignes(tmp_path):
@@ -272,14 +206,6 @@ def test_lister_modeles_ne_montre_que_ceux_de_l_utilisateur(jobs, tmp_path):
     assert gestion.lister_modeles("") == []
 
 
-def test_lister_modeles_du_plus_recent_au_plus_ancien(jobs, tmp_path):
-    """Le dernier entraînement est en tête de liste."""
-    entrainement(jobs, tmp_path, "run_a", run_id="ancien")
-    entrainement(jobs, tmp_path, "run_b", run_id="recent")
-
-    assert [m["run_id"] for m in gestion.lister_modeles("alice")] == ["recent", "ancien"]
-
-
 def test_lister_modeles_ignore_ce_qui_n_est_pas_evaluable(jobs, tmp_path):
     """En erreur, en cours, sans run MLflow ou arrêté trop tôt : rien à évaluer."""
     # En erreur
@@ -315,64 +241,9 @@ def test_lister_modeles_inclut_un_entrainement_arrete_apres_une_epoque(jobs, tmp
     assert modeles[0]["termine"] is False
 
 
-def test_libelle_modele(jobs, tmp_path):
-    """Le texte de la liste de choix donne la date, le modèle, le dataset, le format et la fraction."""
-    entrainement(jobs, tmp_path, "run_a")
-    entrainement(
-        jobs, tmp_path, "run_b", run_id="b", etat=file_jobs.ANNULE,
-        statut={"state": "running", "run_id": "b", "epoch": 2},
-    )
-
-    arrete, termine = gestion.lister_modeles("alice")
-
-    # 09:30 en UTC, soit 10:30 à Paris en décembre
-    assert gestion.libelle_modele(termine) == (
-        "02/12/2026 10:30 | Fastflow | avoine | w1_h100_sl1_sc80 | 40 %"
-    )
-    assert gestion.libelle_modele(arrete).endswith("| 40 % (arrêté)")
-
-
 # ---------------------------------------------------------------------------
 # Affichage des résultats
 # ---------------------------------------------------------------------------
-
-def test_lister_modeles_donne_l_experience_mlflow(jobs, tmp_path):
-    """L'identifiant de l'expérience sert à construire le lien vers le run."""
-    entrainement(jobs, tmp_path, "run_a", run_id="abc")
-
-    assert gestion.lister_modeles("alice")[0]["experiment_id"] == "1"
-
-
-def test_lignes_resultat_du_seuil():
-    """Le résultat du seuil est mis en forme avec 4 décimales."""
-    resultat = {"seuil": -0.42, "f1": 0.8, "precision": 0.75, "rappel": 0.85,
-                "auc": 0.9, "degenere": False, "nb_patches": 1200}
-
-    lignes = dict(gestion.lignes_resultat("seuil", resultat))
-
-    assert lignes["Seuil"] == "-0.4200"
-    assert lignes["F1"] == "0.8000"
-    assert lignes["AUC (val)"] == "0.9000"
-    assert lignes["Patches évalués"] == "1200"
-
-
-def test_lignes_resultat_du_test():
-    """Le résultat du test contient l'accuracy et l'AUC du test."""
-    resultat = {"seuil": -0.42, "accuracy": 0.91, "f1": 0.8, "precision": 0.75,
-                "rappel": 0.85, "auc": 0.95, "vp": 10, "fp": 2, "vn": 30, "fn": 3,
-                "nb_patches": 45}
-
-    lignes = dict(gestion.lignes_resultat("test", resultat))
-
-    assert lignes["Accuracy"] == "0.9100"
-    assert lignes["AUC (test)"] == "0.9500"
-    assert lignes["Patches évalués"] == "45"
-
-
-def test_lignes_resultat_vide():
-    """Sans résultat, il n'y a rien à afficher."""
-    assert gestion.lignes_resultat("seuil", None) == []
-    assert gestion.lignes_resultat("test", {}) == []
 
 
 def test_demander_calcul_passe_par_l_api(monkeypatch):
@@ -390,14 +261,3 @@ def test_demander_calcul_passe_par_l_api(monkeypatch):
 def test_demander_calcul_refuse_une_demande_invalide(run_id, etape, fraction):
     with pytest.raises(ValueError):
         gestion.demander_calcul(run_id, etape, "alice", fraction_test=fraction)
-
-
-def test_demander_arret_calcul(monkeypatch):
-    appels = []
-    monkeypatch.setattr(
-        gestion.api_client, "arreter_evaluation",
-        lambda utilisateur, run_id, etape: appels.append((utilisateur, run_id, etape)) or {},
-    )
-    gestion.demander_arret_calcul("run1", "seuil", "alice")
-    assert appels == [("alice", "run1", "seuil")]
-

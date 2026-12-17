@@ -13,7 +13,9 @@ l'entraînement sont dans gestion_entrainement.py.
 
 from modules import etat_gpus
 from modules.apprentissage.etape_parametrage import TITRES_BLOCS, TYPES_APPRENTISSAGE
+from modules.apprentissage.gestion_entrainement import gpus_avec_entrainement
 from modules.config import MLFLOW_URL_PUBLIQUE
+from modules.jobs import get_jobs_collection
 
 # Titre du bloc de choix du GPU
 TITRE_BLOC_GPU = "Choix du GPU"
@@ -42,6 +44,11 @@ def lire_etat_gpus() -> dict:
         age_secondes : ancienneté du relevé, en secondes (None s'il n'y en a pas)
     """
     return etat_gpus.lire_etat_gpus(etat_gpus.get_etat_worker_collection())
+
+
+def lire_gpus_occupes() -> set:
+    """Renvoie les numéros des GPU sur lesquels un entraînement de l'application tourne."""
+    return gpus_avec_entrainement(get_jobs_collection())
 
 
 def lignes_gpus(gpus: list) -> list:

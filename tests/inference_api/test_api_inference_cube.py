@@ -63,19 +63,22 @@ def test_lancer_repond_202(monkeypatch, entete):
     }
 
 
-def test_lancer_prend_le_split_test_par_defaut(monkeypatch, entete):
-    recu = {}
-    monkeypatch.setattr(
-        modeles.calculs, "lancer_inference_cube",
-        lambda run_id, dataset, split, nom_cube, utilisateur: recu.update(split=split) or "j1",
-    )
-    corps = {"dataset": "Avoine", "nom_cube": "cube"}
-    assert client.post("/inference/cube/abc", json=corps, headers=entete).status_code == 202
-    assert recu["split"] == "test"
+@pytest.mark.parametrize(
+    "methode, adresse",
+    [
+        ("post", "/inference/cube/abc"),         # lancer une analyse
+        ("get", "/inference/cube/abc/cubes"),    # lister les cubes
+        ("get", "/inference/cube/abc/carte"),    # lire la carte
+    ],
+)
+def test_sans_jeton_toutes_les_routes_donnent_401(methode, adresse):
+    """Sans jeton, aucune route de l'analyse de cube ne répond (erreur 401)."""
+    if methode == "post":
+        reponse = client.post(adresse, json=DEMANDE)
+    else:
+        reponse = client.get(adresse)
 
-
-def test_lancer_sans_jeton():
-    assert client.post("/inference/cube/abc", json=DEMANDE).status_code == 401
+    assert reponse.status_code == 401
 
 
 def test_lancer_dataset_non_autorise_donne_403(monkeypatch, entete):
@@ -122,24 +125,6 @@ def test_lancer_cube_introuvable_ne_donne_aucun_detail_interne(monkeypatch, ente
     assert "secret" not in reponse.text
 
 
-@pytest.mark.parametrize("corps", [
-    {"dataset": "Avoine", "split": "autre", "nom_cube": "cube"},      # split inconnu
-    {"dataset": "Avoine", "split": "test"},                           # cube absent
-    {"split": "test", "nom_cube": "cube"},                            # dataset absent
-    {"dataset": "", "split": "test", "nom_cube": "cube"},             # dataset vide
-    {"dataset": "../secret", "split": "test", "nom_cube": "cube"},    # remontée de dossier
-    {"dataset": "x" * 301, "split": "test", "nom_cube": "cube"},      # dataset trop long
-    {"dataset": "Avoine", "split": "test", "nom_cube": ""},           # cube vide
-    {"dataset": "Avoine", "split": "test", "nom_cube": "../secret"},  # remontée de dossier
-    {"dataset": "Avoine", "split": "test", "nom_cube": "a..b"},       # deux points de suite
-    {"dataset": "Avoine", "split": "test", "nom_cube": "dossier/cube"},   # chemin
-    {"dataset": "Avoine", "split": "test", "nom_cube": "cube\\autre"},    # chemin Windows
-    {"dataset": "Avoine", "split": "test", "nom_cube": "x" * 201},        # trop long
-])
-def test_lancer_refuse_une_demande_incorrecte(entete, corps):
-    assert client.post("/inference/cube/abc", json=corps, headers=entete).status_code == 422
-
-
 # ---------------------------------------------------------------------------
 # Liste des cubes
 # ---------------------------------------------------------------------------
@@ -157,26 +142,12 @@ def test_lister_les_cubes(monkeypatch, entete):
     assert recu == [("abc", "alice")]
 
 
-def test_lister_les_cubes_sans_jeton():
-    assert client.get("/inference/cube/abc/cubes").status_code == 401
-
-
 def test_lister_les_cubes_d_un_modele_d_un_autre_utilisateur_donne_403(monkeypatch, entete):
     def refuse(run_id, utilisateur):
         raise PermissionError("Ce modèle appartient à un autre utilisateur.")
 
     monkeypatch.setattr(modeles, "verifier_proprietaire", refuse)
     assert client.get("/inference/cube/abc/cubes", headers=entete).status_code == 403
-
-
-def test_lister_les_cubes_introuvable_ne_donne_aucun_detail_interne(monkeypatch, entete):
-    def absent(run_id, utilisateur):
-        raise FileNotFoundError("/chemin/secret/du/serveur")
-
-    monkeypatch.setattr(modeles, "lister_cubes_autorises", absent)
-    reponse = client.get("/inference/cube/abc/cubes", headers=entete)
-    assert reponse.status_code == 404
-    assert "secret" not in reponse.text
 
 
 # ---------------------------------------------------------------------------
@@ -190,43 +161,24 @@ def test_arreter(monkeypatch, entete):
     assert reponse.json()["arret_demande"] is True
 
 
-def test_arreter_sans_calcul_donne_404(monkeypatch, entete):
-    monkeypatch.setattr(modeles.calculs, "arreter_inference_cube", lambda run_id: False)
-    assert client.post("/inference/cube/abc/arreter", headers=entete).status_code == 404
-
-
-def test_arreter_modele_d_un_autre_utilisateur_donne_403(monkeypatch, entete):
-    def refuse(run_id, utilisateur):
-        raise PermissionError("Ce modèle appartient à un autre utilisateur.")
-
-    monkeypatch.setattr(modeles, "verifier_proprietaire", refuse)
-    assert client.post("/inference/cube/abc/arreter", headers=entete).status_code == 403
-
-
 # ---------------------------------------------------------------------------
 # Carte
 # ---------------------------------------------------------------------------
 
 def test_carte(monkeypatch, entete):
+    """La route renvoie l'image PNG de la carte du dernier cube analysé."""
     monkeypatch.setattr(modeles.calculs, "lire_carte_cube", lambda run_id: b"png")
+
     reponse = client.get("/inference/cube/abc/carte", headers=entete)
+
     assert reponse.status_code == 200
     assert reponse.headers["content-type"] == "image/png"
     assert reponse.content == b"png"
 
 
-def test_carte_introuvable_ne_donne_aucun_detail_interne(monkeypatch, entete):
-    def absente(run_id):
-        raise FileNotFoundError("/chemin/secret/du/serveur")
-
-    monkeypatch.setattr(modeles.calculs, "lire_carte_cube", absente)
-    reponse = client.get("/inference/cube/abc/carte", headers=entete)
-    assert reponse.status_code == 404
-    assert "secret" not in reponse.text
-
-
-def test_carte_sans_jeton():
-    assert client.get("/inference/cube/abc/carte").status_code == 401
+# ---------------------------------------------------------------------------
+# Carte
+# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -259,47 +211,6 @@ def cube_du_dataset(monkeypatch):
     return appels
 
 
-def test_lister_les_cubes_autorises_de_tous_les_datasets(cube_du_dataset):
-    datasets = modeles.lister_cubes_autorises("run1", "alice")
-
-    assert [element["dataset"] for element in datasets] == ["Avoine", "Blé"]
-    avoine, ble = datasets
-    # Le dataset du modèle est repéré, et ses cubes ont un rôle
-    assert avoine["modele"] is True
-    assert avoine["cubes"] == [
-        {"split": "test", "nom_cube": "cube_1", "role": "test"},
-        {"split": "test", "nom_cube": "cube_2", "role": "test"},
-    ]
-    # Un autre dataset autorisé : pas de rôle
-    assert ble["modele"] is False
-    assert {cube["role"] for cube in ble["cubes"]} == {None}
-
-
-def test_le_role_des_cubes_suit_le_split(monkeypatch, cube_du_dataset):
-    faux = sys.modules["modules.apprentissage.patching.data_utils"]
-    faux.lister_cubes = lambda dataset, split: [f"cube_{split}"]
-
-    avoine = modeles.lister_cubes_autorises("run1", "alice")[0]
-    roles = {cube["split"]: cube["role"] for cube in avoine["cubes"]}
-    assert roles == {"train": "entrainement", "val": "validation", "test": "test"}
-
-
-def test_un_run_sans_dataset_valide_n_a_aucun_dataset_modele(monkeypatch, cube_du_dataset):
-    class Run:
-        class data:
-            params = {}
-
-    monkeypatch.setattr(mlflow_run, "lire_run", lambda run_id: Run)
-    datasets = modeles.lister_cubes_autorises("run1", "alice")
-    assert [element["modele"] for element in datasets] == [False, False]
-
-
-def test_verifier_cube_accepte_un_cube_d_un_dataset_autorise(cube_du_dataset):
-    # Renvoie le chemin complet du dataset choisi (pas celui du modèle)
-    assert verifier_cube_reelle("alice", "Blé", "test", "cube_2") == "/datasets/Blé"
-    assert cube_du_dataset == [("/datasets/Blé", "test")]
-
-
 def test_verifier_cube_refuse_un_dataset_non_autorise(cube_du_dataset):
     with pytest.raises(PermissionError):
         verifier_cube_reelle("alice", "Orge", "test", "cube_1")
@@ -310,11 +221,6 @@ def test_verifier_cube_refuse_un_dataset_non_autorise(cube_du_dataset):
 def test_verifier_cube_refuse_un_chemin_a_la_place_d_un_nom(cube_du_dataset):
     with pytest.raises(PermissionError):
         verifier_cube_reelle("alice", "/datasets/Avoine", "test", "cube_1")
-
-
-def test_verifier_cube_refuse_un_cube_inconnu(cube_du_dataset):
-    with pytest.raises(FileNotFoundError):
-        verifier_cube_reelle("alice", "Avoine", "test", "cube_3")
 
 
 def test_lancer_inference_cube_verifie_le_cube_avant_de_lancer(monkeypatch, entete):

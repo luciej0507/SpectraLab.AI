@@ -8,9 +8,10 @@ faits par l'API, sur le processeur : voir api/calculs.py.)
 Comment ça marche :
   1. L'application dépose une demande (un "job") dans la collection MongoDB
      "jobs" (voir modules/jobs.py).
-  2. Le worker regarde la file d'attente en boucle. Dès qu'il trouve un job,
-     il le réserve, puis lance le bon script dans un processus à part.
-  3. Pendant que le script tourne, le worker surveille deux choses : la fin
+  2. Le worker regarde la file d'attente en boucle. Dès qu'un job peut
+     démarrer, il le réserve et le confie à un fil d'exécution (thread), qui
+     lance le bon script dans un processus à part.
+  3. Pendant que le script tourne, le thread surveille deux choses : la fin
      du script, et une éventuelle demande d'arrêt de l'utilisateur.
   4. À la fin, le worker note l'état final du job dans MongoDB.
 
@@ -24,13 +25,19 @@ que celui de l'application, plus les bibliothèques d'apprentissage) :
 
 Pour l'arrêter proprement : Ctrl+C.
 
-Ce worker traite UN job à la fois, dans l'ordre d'arrivée.
+Plusieurs jobs peuvent tourner en même temps :
+  - un seul entraînement par GPU ;
+  - au maximum WORKER_MAX_ENTRAINEMENTS entraînements (fichier .env) ;
+  - un seul patching à la fois.
+Les jobs sont pris dans l'ordre d'arrivée. Un job qui attend un GPU occupé
+laisse passer les suivants qui peuvent démarrer.
 """
 
 import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from datetime import datetime
@@ -91,6 +98,19 @@ DELAI_ARRET_POLI = 8
 # Secondes minimum entre deux relevés de l'état des GPU
 INTERVALLE_GPUS = 5
 
+# Nombre maximum d'entraînements en même temps (au moins 1).
+# Modifiable avec WORKER_MAX_ENTRAINEMENTS dans le .env.
+MAX_ENTRAINEMENTS = max(1, int(os.getenv("WORKER_MAX_ENTRAINEMENTS", "2")))
+
+# Nombre d'essais pour noter l'état final d'un job si MongoDB ne répond pas
+NB_ESSAIS_FIN = 5
+
+# Signal partagé entre les threads : il est activé quand le worker s'arrête
+arret_worker = threading.Event()
+
+# Évite que deux threads démarrent le serveur MLflow en même temps
+verrou_mlflow = threading.Lock()
+
 # Moment (horloge interne) du dernier relevé des GPU. Au départ, "jamais".
 _derniere_publication = float("-inf")
 
@@ -103,8 +123,8 @@ def publier_gpus_si_necessaire(collection_jobs, forcer: bool = False):
     """
     Relève l'état des GPU avec nvidia-smi et le publie dans MongoDB.
 
-    Cette fonction est appelée à chaque tour des boucles du worker (attente
-    d'un job et surveillance d'un job). Elle ne fait rien si le dernier
+    Cette fonction est appelée à chaque tour de la boucle principale du
+    worker. Elle ne fait rien si le dernier
     relevé date de moins de INTERVALLE_GPUS secondes, sauf si forcer vaut True.
 
     L'application lit cet état pour afficher les GPU (elle n'a pas de GPU
@@ -297,10 +317,13 @@ def lancer_entrainement_job(job: dict):
 
     # Le worker démarre MLflow s'il n'est pas lancé, sauf si MLFLOW_DEMARRAGE_AUTO
     # vaut 0 dans le .env (MLflow est alors lancé à part, par exemple avec Docker).
-    demarrer_mlflow()
+    with verrou_mlflow:
+        demarrer_mlflow()
 
-    # Un dossier par entraînement
-    dossier = DOSSIER_RUNS / datetime.now().strftime("%Y%m%d_%H%M%S")
+    # Un dossier par entraînement. L'identifiant du job évite que deux
+    # entraînements lancés la même seconde aient le même dossier.
+    nom = datetime.now().strftime("%Y%m%d_%H%M%S") + f"_{job['_id']}"
+    dossier = DOSSIER_RUNS / nom
     dossier.mkdir(parents=True)
 
     # Ce fichier est lu par le script : configuration, chemins et GPU
@@ -361,20 +384,25 @@ def noter_arret_entrainement(job: dict):
 
 def surveiller(collection, job_id, processus):
     """
-    Attend la fin du processus en surveillant la demande d'arrêt.
+    Attend la fin du processus en surveillant les demandes d'arrêt.
 
     Toutes les INTERVALLE_SURVEILLANCE secondes :
+      - on regarde si le worker est en train de s'arrêter ;
       - on rafraîchit la "dernière activité" du job (preuve que le worker vit) ;
-      - on regarde si l'utilisateur a demandé l'arrêt ;
-      - on publie l'état des GPU (voir publier_gpus_si_necessaire).
+      - on regarde si l'utilisateur a demandé l'arrêt.
 
     Si MongoDB ne répond pas un instant, le script continue de tourner et on
     réessaie au tour suivant.
 
-    Renvoie (résultat, code), où résultat vaut TERMINE, ERREUR ou ANNULE
-    et code est le code de sortie du script (0 = tout s'est bien passé).
+    Renvoie (résultat, code), où résultat vaut TERMINE, ERREUR, ANNULE ou
+    INTERROMPU et code est le code de sortie du script (0 = tout s'est bien
+    passé).
     """
     while processus.poll() is None:
+        if arret_worker.is_set():
+            arreter_processus(processus)
+            return INTERROMPU, processus.returncode
+
         try:
             mettre_a_jour(collection, job_id)
 
@@ -384,11 +412,26 @@ def surveiller(collection, job_id, processus):
         except PyMongoError as erreur:
             print(f"[worker] MongoDB ne répond pas pendant la surveillance : {erreur}", flush=True)
 
-        publier_gpus_si_necessaire(collection)
-        time.sleep(INTERVALLE_SURVEILLANCE)
+        # Attend un peu, mais se réveille tout de suite si le worker s'arrête
+        arret_worker.wait(INTERVALLE_SURVEILLANCE)
 
     code = processus.returncode
     return (TERMINE if code == 0 else ERREUR), code
+
+
+def noter_fin(collection, job_id, etat: str, message: str):
+    """
+    Note l'état final d'un job, avec plusieurs essais si MongoDB ne répond pas.
+
+    Sans cela, un job pourrait rester "en cours" pour toujours.
+    """
+    for _ in range(NB_ESSAIS_FIN):
+        try:
+            terminer_job(collection, job_id, etat, message)
+            return
+        except PyMongoError as erreur:
+            print(f"[worker] État final du job {job_id} non noté : {erreur}", flush=True)
+            time.sleep(INTERVALLE_SURVEILLANCE)
 
 
 def executer_job(collection, job: dict):
@@ -405,51 +448,80 @@ def executer_job(collection, job: dict):
             raise ValueError(f"Type de job inconnu : {job['type']}")
     except Exception as erreur:
         traceback.print_exc()
-        terminer_job(collection, job_id, ERREUR, f"Impossible de lancer le calcul : {erreur}")
+        noter_fin(collection, job_id, ERREUR, f"Impossible de lancer le calcul : {erreur}")
         return
 
     # On garde le numéro du processus et les chemins utiles dans le job
-    mettre_a_jour(collection, job_id, pid=processus.pid, **infos)
+    try:
+        mettre_a_jour(collection, job_id, pid=processus.pid, **infos)
+    except PyMongoError as erreur:
+        print(f"[worker] Informations du job {job_id} non notées : {erreur}", flush=True)
     job = {**job, **infos}
 
     # --- 2. Surveillance ---
-    try:
-        resultat, code = surveiller(collection, job_id, processus)
-    except KeyboardInterrupt:
-        # Le worker lui-même est arrêté (Ctrl+C ou arrêt du container)
-        arreter_processus(processus)
-        terminer_job(collection, job_id, INTERROMPU, "Le worker a été arrêté.")
-        raise
+    resultat, code = surveiller(collection, job_id, processus)
 
     # --- 3. Résultat ---
-    if resultat == ANNULE:
+    if resultat == INTERROMPU:
+        noter_fin(collection, job_id, INTERROMPU, "Le worker a été arrêté.")
+    elif resultat == ANNULE:
         if job["type"] == TYPE_PATCHING:
             noter_annulation_patching(job)
         else:
             noter_arret_entrainement(job)
-        terminer_job(collection, job_id, ANNULE, "Arrêté à la demande de l'utilisateur.")
+        noter_fin(collection, job_id, ANNULE, "Arrêté à la demande de l'utilisateur.")
     elif resultat == TERMINE:
-        terminer_job(collection, job_id, TERMINE, "Traitement terminé.")
+        noter_fin(collection, job_id, TERMINE, "Traitement terminé.")
     else:
-        terminer_job(
+        noter_fin(
             collection, job_id, ERREUR,
             f"Le script s'est arrêté avec une erreur (code {code}). Voir le journal.",
         )
+    print(f"[worker] Job {job_id} : terminé", flush=True)
 
 
-def traiter_un_job(collection) -> bool:
+# ---------------------------------------------------------------------------
+# Plusieurs jobs en même temps
+# ---------------------------------------------------------------------------
+
+def demarrer_prochain_job(collection, jobs_en_cours: list) -> bool:
     """
-    Réserve le prochain job en attente et l'exécute.
+    Réserve le prochain job qui peut démarrer et le lance dans un thread.
 
-    Renvoie True si un job a été traité, False si la file était vide.
+    jobs_en_cours : liste des jobs lancés par le worker. Chaque élément est un
+                    dictionnaire {"thread", "type", "gpu"}. La liste est mise
+                    à jour par cette fonction.
+
+    Renvoie True si un job a été lancé, False si aucun ne peut démarrer.
     """
-    job = reserver_prochain_job(collection)
+    # On retire de la liste les jobs dont le thread a fini
+    jobs_en_cours[:] = [j for j in jobs_en_cours if j["thread"].is_alive()]
+
+    entrainements = [j for j in jobs_en_cours if j["type"] == TYPE_ENTRAINEMENT]
+    gpus_occupes = [j["gpu"] for j in entrainements if j["gpu"] is not None]
+
+    types_exclus = []
+    if len(entrainements) >= MAX_ENTRAINEMENTS:
+        types_exclus.append(TYPE_ENTRAINEMENT)
+    if any(j["type"] == TYPE_PATCHING for j in jobs_en_cours):
+        types_exclus.append(TYPE_PATCHING)
+
+    job = reserver_prochain_job(collection, gpus_occupes, types_exclus)
     if job is None:
         return False
+
     print(f"[worker] Job {job['_id']} ({job['type']}) : démarrage", flush=True)
-    executer_job(collection, job)
-    print(f"[worker] Job {job['_id']} : terminé", flush=True)
+    thread = threading.Thread(target=executer_job, args=(collection, job))
+    jobs_en_cours.append({"thread": thread, "type": job["type"], "gpu": job.get("gpu")})
+    thread.start()
     return True
+
+
+def arreter_tous_les_jobs(jobs_en_cours: list):
+    """Demande à tous les threads d'arrêter leur script, puis attend leur fin."""
+    arret_worker.set()
+    for job in jobs_en_cours:
+        job["thread"].join()
 
 
 # ---------------------------------------------------------------------------
@@ -485,13 +557,15 @@ def main():
     publier_gpus_si_necessaire(collection, forcer=True)
 
     print("[worker] En attente de jobs (Ctrl+C pour arrêter).", flush=True)
+    arret_worker.clear()
+    jobs_en_cours = []
     try:
         while True:
             # Relevé des GPU (ne fait rien si le dernier est récent)
             publier_gpus_si_necessaire(collection)
 
             try:
-                travail_fait = traiter_un_job(collection)
+                travail_fait = demarrer_prochain_job(collection, jobs_en_cours)
             except PyMongoError as erreur:
                 # MongoDB est injoignable : on attend un peu puis on réessaie
                 print(f"[worker] Problème avec MongoDB : {erreur}", flush=True)
@@ -502,6 +576,7 @@ def main():
                 time.sleep(INTERVALLE_FILE)
     except KeyboardInterrupt:
         print("[worker] Arrêt du worker.", flush=True)
+        arreter_tous_les_jobs(jobs_en_cours)
 
 
 if __name__ == "__main__":

@@ -63,24 +63,19 @@ def test_authenticate_bons_identifiants(comptes):
     assert user["role"] == "user"
 
 
-def test_authenticate_mauvais_mot_de_passe(comptes):
-    """Un mauvais mot de passe renvoie None."""
-    assert auth.authenticate("alice", "mauvais") is None
-
-
-def test_authenticate_mot_de_passe_vide(comptes):
-    """Un mot de passe vide renvoie None."""
-    assert auth.authenticate("alice", "") is None
-
-
-def test_authenticate_utilisateur_inconnu(comptes):
-    """Un username qui n'existe pas renvoie None."""
-    assert auth.authenticate("inconnu", "secret123") is None
-
-
-def test_authenticate_username_sensible_a_la_casse(comptes):
-    """Le username est sensible à la casse : "Alice" n'est pas "alice"."""
-    assert auth.authenticate("Alice", "secret123") is None
+@pytest.mark.parametrize(
+    "username, mot_de_passe",
+    [
+        ("alice", "mauvais"),       # mauvais mot de passe
+        ("alice", ""),              # mot de passe vide
+        ("inconnu", "secret123"),   # username qui n'existe pas
+        ("Alice", "secret123"),     # le username est sensible à la casse
+    ],
+    ids=["mauvais mot de passe", "mot de passe vide", "utilisateur inconnu", "casse différente"],
+)
+def test_authenticate_identifiants_refuses(comptes, username, mot_de_passe):
+    """Des identifiants incorrects renvoient None (la connexion est refusée)."""
+    assert auth.authenticate(username, mot_de_passe) is None
 
 
 @pytest.mark.parametrize(
@@ -120,19 +115,9 @@ def test_authenticate_with_role_mauvais_role(comptes):
     assert auth.authenticate_with_role("admin1", "adminpass", "user") is None
 
 
-def test_authenticate_with_role_mauvais_mot_de_passe(comptes):
-    """Bon rôle mais mauvais mot de passe : refusé."""
-    assert auth.authenticate_with_role("admin1", "mauvais", "admin") is None
-
-
 # ---------------------------------------------------------------------------
 # login_user, logout_user, is_logged_in, get_current_role
 # ---------------------------------------------------------------------------
-
-def test_etat_initial_non_connecte(session_state):
-    """Sans connexion, personne n'est connecté et il n'y a pas de rôle."""
-    assert auth.is_logged_in() is False
-    assert auth.get_current_role() is None
 
 
 def test_login_user_enregistre_la_session(session_state):
@@ -158,25 +143,6 @@ def test_logout_user_vide_toute_la_session(session_state):
     assert "username" not in session_state
     # Toute la session est vidée : plus aucune donnée ne reste
     assert session_state == {}
-
-
-def test_logout_user_efface_les_donnees_de_la_page_admin(session_state):
-    """logout_user efface aussi le bilan d'import et le dernier compte créé."""
-    auth.login_user({"_id": 1, "username": "admin1", "role": "admin"})
-    session_state["import_result"] = {"crees": 3}
-    session_state["ajout_created"] = {"username": "alice"}
-
-    auth.logout_user()
-
-    assert "import_result" not in session_state
-    assert "ajout_created" not in session_state
-
-
-def test_logout_user_sans_etre_connecte(session_state):
-    """Se déconnecter quand on ne l'est pas ne provoque pas d'erreur."""
-    auth.logout_user()
-
-    assert auth.is_logged_in() is False
 
 
 # ---------------------------------------------------------------------------

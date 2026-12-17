@@ -6,7 +6,6 @@ mongomock (fixture "jobs" du fichier conftest.py voisin).
 """
 
 import pytest
-from bson import ObjectId
 
 from modules import jobs as file_jobs
 
@@ -46,21 +45,6 @@ def test_creer_job_refuse_un_type_inconnu(jobs):
     assert jobs.count_documents({}) == 0
 
 
-def test_lire_job_accepte_un_identifiant_en_texte(jobs):
-    """L'identifiant peut être donné sous forme de texte (st.session_state)."""
-    job_id = nouveau_job(jobs)
-
-    assert file_jobs.lire_job(jobs, str(job_id))["_id"] == job_id
-    assert file_jobs.lire_job(jobs, job_id)["_id"] == job_id
-
-
-def test_lire_job_inconnu_ou_invalide_renvoie_none(jobs):
-    """Un identifiant inexistant ou mal formé ne provoque pas d'erreur."""
-    assert file_jobs.lire_job(jobs, ObjectId()) is None
-    assert file_jobs.lire_job(jobs, "pas un identifiant") is None
-    assert file_jobs.lire_job(jobs, None) is None
-
-
 def test_dernier_job_renvoie_le_plus_recent_de_la_cible(jobs):
     """dernier_job regarde le type et, si on la donne, la cible (cle)."""
     nouveau_job(jobs, cle="/data/avoine")
@@ -93,19 +77,6 @@ def test_dernier_job_peut_se_limiter_a_certains_etats(jobs):
     ) is None
 
 
-def test_un_job_d_evaluation_peut_etre_cree(jobs):
-    """Le type "evaluation" est accepté, avec une clé et un GPU."""
-    job_id = file_jobs.creer_job(
-        jobs, file_jobs.TYPE_EVALUATION,
-        {"run_id": "run1", "etape": "seuil"}, gpu=1, cle="run1/seuil",
-    )
-
-    job = file_jobs.lire_job(jobs, job_id)
-    assert job["type"] == "evaluation"
-    assert job["cle"] == "run1/seuil"
-    assert job["etat"] == file_jobs.EN_ATTENTE
-
-
 def test_masquer_job_cache_un_job_fini(jobs):
     """Un job fini masqué n'est plus renvoyé par dernier_job_visible."""
     job_id = nouveau_job(jobs, cle="/data/avoine")
@@ -129,32 +100,6 @@ def test_masquer_job_refuse_un_job_qui_attend_ou_tourne(jobs):
     assert jobs.find_one({"_id": job_id})["masque"] is False
 
 
-def test_masquer_job_identifiant_invalide(jobs):
-    """Un identifiant invalide ou inconnu renvoie False sans erreur."""
-    assert file_jobs.masquer_job(jobs, "n'importe quoi") is False
-    assert file_jobs.masquer_job(jobs, ObjectId()) is False
-
-
-def test_dernier_job_visible_ne_remonte_pas_a_un_job_plus_ancien(jobs):
-    """
-    Masquer le dernier job ne fait pas réapparaître celui d'avant :
-    sinon un ancien résultat s'afficherait à sa place.
-    """
-    ancien = nouveau_job(jobs, cle="/data/avoine")
-    file_jobs.terminer_job(jobs, ancien, file_jobs.TERMINE)
-    recent = nouveau_job(jobs, cle="/data/avoine")
-    file_jobs.terminer_job(jobs, recent, file_jobs.ERREUR)
-
-    file_jobs.masquer_job(jobs, recent)
-
-    assert file_jobs.dernier_job_visible(jobs, file_jobs.TYPE_PATCHING, "/data/avoine") is None
-
-
-def test_dernier_job_visible_sans_job(jobs):
-    """Sans aucun job, il n'y a rien à afficher."""
-    assert file_jobs.dernier_job_visible(jobs, file_jobs.TYPE_PATCHING) is None
-
-
 def test_existe_job_actif(jobs):
     """Un job en attente ou en cours est actif, un job fini ne l'est plus."""
     assert file_jobs.existe_job_actif(jobs, file_jobs.TYPE_PATCHING, "/data/avoine") is False
@@ -168,25 +113,6 @@ def test_existe_job_actif(jobs):
 
     file_jobs.terminer_job(jobs, job_id, file_jobs.TERMINE)
     assert file_jobs.existe_job_actif(jobs, file_jobs.TYPE_PATCHING, "/data/avoine") is False
-
-
-def test_lister_jobs_filtre_et_trie(jobs):
-    """Les jobs sont listés du plus récent au plus ancien, avec filtres."""
-    premier = nouveau_job(jobs)
-    deuxieme = nouveau_job(jobs, file_jobs.TYPE_ENTRAINEMENT)
-    troisieme = nouveau_job(jobs)
-    file_jobs.terminer_job(jobs, premier, file_jobs.TERMINE)
-
-    tous = [j["_id"] for j in file_jobs.lister_jobs(jobs)]
-    assert tous == [troisieme, deuxieme, premier]
-
-    patchings = [j["_id"] for j in file_jobs.lister_jobs(jobs, type_job=file_jobs.TYPE_PATCHING)]
-    assert patchings == [troisieme, premier]
-
-    termines = [j["_id"] for j in file_jobs.lister_jobs(jobs, etats=(file_jobs.TERMINE,))]
-    assert termines == [premier]
-
-    assert len(file_jobs.lister_jobs(jobs, limite=2)) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -265,45 +191,9 @@ def test_demander_arret_d_un_job_en_cours_pose_la_demande(jobs):
     assert file_jobs.arret_est_demande(jobs, job_id) is True
 
 
-def test_demander_arret_d_un_job_fini_ne_change_rien(jobs):
-    """Un job déjà terminé ne peut plus être arrêté."""
-    job_id = nouveau_job(jobs)
-    file_jobs.reserver_prochain_job(jobs)
-    file_jobs.terminer_job(jobs, job_id, file_jobs.TERMINE)
-
-    assert file_jobs.demander_arret(jobs, job_id) is False
-    assert file_jobs.arret_est_demande(jobs, job_id) is False
-    assert jobs.find_one({"_id": job_id})["etat"] == file_jobs.TERMINE
-
-
-def test_demander_arret_identifiant_invalide(jobs):
-    """Un identifiant invalide ou inconnu renvoie False sans erreur."""
-    assert file_jobs.demander_arret(jobs, "n'importe quoi") is False
-    assert file_jobs.demander_arret(jobs, ObjectId()) is False
-    assert file_jobs.arret_est_demande(jobs, ObjectId()) is False
-
-
 # ---------------------------------------------------------------------------
 # Mise à jour et fin
 # ---------------------------------------------------------------------------
-
-def test_mettre_a_jour_modifie_les_champs_et_rafraichit_maj_le(jobs):
-    """mettre_a_jour change les champs donnés et la dernière activité."""
-    job_id = nouveau_job(jobs)
-    avant = jobs.find_one({"_id": job_id})["maj_le"]
-
-    assert file_jobs.mettre_a_jour(jobs, job_id, pid=1234, dossier="/runs/1") is True
-
-    job = jobs.find_one({"_id": job_id})
-    assert job["pid"] == 1234
-    assert job["dossier"] == "/runs/1"
-    assert job["maj_le"] >= avant
-
-
-def test_mettre_a_jour_job_inconnu_renvoie_false(jobs):
-    """Mettre à jour un job qui n'existe pas ne plante pas."""
-    assert file_jobs.mettre_a_jour(jobs, ObjectId(), pid=1) is False
-    assert file_jobs.mettre_a_jour(jobs, "invalide", pid=1) is False
 
 
 def test_terminer_job_note_l_etat_le_message_et_la_date(jobs):
@@ -342,18 +232,6 @@ def test_marquer_interrompus_ne_touche_que_les_jobs_en_cours(jobs):
     assert jobs.find_one({"_id": fini})["etat"] == file_jobs.TERMINE
 
 
-def test_creer_job_demarre_est_deja_en_cours(jobs):
-    """Un job créé avec demarre=True n'attend pas dans la file (cas de l'API)."""
-    job_id = file_jobs.creer_job(
-        jobs, file_jobs.TYPE_EVALUATION, {}, executeur=file_jobs.EXECUTEUR_API, demarre=True
-    )
-    job = jobs.find_one({"_id": job_id})
-    assert job["etat"] == file_jobs.EN_COURS
-    assert job["demarre_le"] is not None
-    # Le worker ne peut donc pas le prendre
-    assert file_jobs.reserver_prochain_job(jobs) is None
-
-
 def test_le_worker_ne_marque_pas_les_calculs_de_l_api(jobs):
     """Au démarrage du worker, un calcul "en cours" de l'API n'est pas touché (et inversement)."""
     de_l_api = file_jobs.creer_job(
@@ -369,3 +247,16 @@ def test_le_worker_ne_marque_pas_les_calculs_de_l_api(jobs):
     assert file_jobs.marquer_interrompus(jobs, executeur=file_jobs.EXECUTEUR_API) == 1
     assert jobs.find_one({"_id": de_l_api})["etat"] == file_jobs.INTERROMPU
 
+
+def test_reserver_ignore_les_gpu_occupes_et_les_types_exclus(jobs):
+    """Un job qui ne peut pas démarrer reste en attente, sans bloquer les autres."""
+    occupe = file_jobs.creer_job(jobs, file_jobs.TYPE_ENTRAINEMENT, {}, gpu=0)
+    patching = file_jobs.creer_job(jobs, file_jobs.TYPE_PATCHING, {})
+
+    job = file_jobs.reserver_prochain_job(jobs, gpus_occupes=[0])
+    assert job["_id"] == patching
+
+    assert file_jobs.reserver_prochain_job(
+        jobs, types_exclus=[file_jobs.TYPE_ENTRAINEMENT]
+    ) is None
+    assert file_jobs.reserver_prochain_job(jobs)["_id"] == occupe

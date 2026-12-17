@@ -12,7 +12,6 @@ le test.
 """
 
 import logging
-from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 

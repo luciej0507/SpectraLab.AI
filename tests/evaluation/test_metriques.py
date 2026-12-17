@@ -79,7 +79,7 @@ def test_metriques_labels_superieurs_a_un():
 
 
 @pytest.mark.parametrize("fonction", [
-    lambda s, l: metriques.calculer_metriques(s, l, 0.5),
+    lambda scores, labels: metriques.calculer_metriques(scores, labels, 0.5),
     metriques.calculer_auc,
     metriques.courbe_roc,
     metriques.courbe_precision_rappel,

@@ -1,0 +1,21 @@
+# Contrôles lancés automatiquement à chaque "git commit" (voir docs/ci.md).
+# Installation (une seule fois par copie du dépôt) :
+#   pip install pre-commit
+#   pre-commit install
+# Lancer les contrôles à la main sur tous les fichiers :
+#   pre-commit run --all-files
+repos:
+  # 1) ruff : contrôle de qualité du code (mêmes règles que la CI, dans ruff.toml)
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.9
+    hooks:
+      - id: ruff-check
+
+  # 2) detect-secrets : bloque le commit si un mot de passe, une clé ou un jeton
+  #    apparaît dans le code. Les faux positifs déjà connus (mots de passe
+  #    factices des tests) sont listés dans le fichier .secrets.baseline.
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: ["--baseline", ".secrets.baseline"]

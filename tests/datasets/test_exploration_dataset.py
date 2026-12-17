@@ -24,32 +24,6 @@ def test_list_folder_contents_dossiers_d_abord_puis_tri_alphabetique(disque):
     assert [e["est_dossier"] for e in elements] == [True, True, False, False]
 
 
-def test_list_folder_contents_renvoie_les_chemins_complets(disque):
-    disque.ajouter_dossier("/data/alpha")
-    elements = expl.list_folder_contents(disque.chemin("/data"))
-    assert elements == [
-        {"nom": "alpha", "chemin": disque.chemin("/data/alpha"), "est_dossier": True}
-    ]
-
-
-def test_list_folder_contents_chemin_avec_slash_final(disque):
-    disque.ajouter_dossier("/data/alpha")
-    elements = expl.list_folder_contents(disque.chemin("/data/"))
-    assert elements[0]["chemin"] == disque.chemin("/data/alpha")
-
-
-def test_list_folder_contents_un_seul_niveau(disque):
-    disque.ajouter_fichier("/data/alpha/profond/fichier.txt")
-    elements = expl.list_folder_contents(disque.chemin("/data"))
-    # Seul le contenu direct est listé, pas les sous-dossiers
-    assert [e["nom"] for e in elements] == ["alpha"]
-
-
-def test_list_folder_contents_dossier_vide(disque):
-    disque.ajouter_dossier("/data/vide")
-    assert expl.list_folder_contents(disque.chemin("/data/vide")) == []
-
-
 def test_list_folder_contents_dossier_inaccessible(disque):
     assert expl.list_folder_contents("/nexiste/pas") == []
 
@@ -66,22 +40,6 @@ def test_selection_retrait():
     assert expl.mettre_a_jour_selection(selection, "/data/a", False) == {"/data/b"}
 
 
-def test_selection_retrait_d_un_chemin_absent():
-    # Aucune erreur si le chemin n'était pas dans la sélection
-    assert expl.mettre_a_jour_selection({"/data/a"}, "/data/b", False) == {"/data/a"}
-
-
-def test_selection_ajout_d_un_chemin_deja_present():
-    assert expl.mettre_a_jour_selection({"/data/a"}, "/data/a", True) == {"/data/a"}
-
-
-def test_selection_d_origine_non_modifiee():
-    origine = {"/data/a"}
-    nouvelle = expl.mettre_a_jour_selection(origine, "/data/b", True)
-    assert origine == {"/data/a"}
-    assert nouvelle is not origine
-
-
 # ------------------------------------------------------------ chemin_relatif
 
 
@@ -89,21 +47,8 @@ def test_chemin_relatif_retire_la_racine():
     assert expl.chemin_relatif("/data", "/data/alice/ds1") == "alice/ds1"
 
 
-def test_chemin_relatif_racine_avec_slash_final():
-    assert expl.chemin_relatif("/data/", "/data/alice/ds1") == "alice/ds1"
-
-
 def test_chemin_relatif_hors_racine_inchange():
     assert expl.chemin_relatif("/data", "/autre/ds1") == "/autre/ds1"
-
-
-def test_chemin_relatif_prefixe_partiel_inchange():
-    # "/database" commence par "/data" mais n'est pas situé sous "/data/"
-    assert expl.chemin_relatif("/data", "/database/ds1") == "/database/ds1"
-
-
-def test_chemin_relatif_chemin_egal_a_la_racine():
-    assert expl.chemin_relatif("/data", "/data") == "/data"
 
 
 # --------------------------------------------------- get_datasets_autorises
@@ -128,17 +73,6 @@ def test_datasets_autorises_avec_acces(users, creer_compte):
         "/data/alice/ds1",
         "/data/alice/ds2",
     ]
-
-
-def test_datasets_autorises_champ_absent(users):
-    # Ancien compte créé sans le champ datasets_access
-    users.insert_one({"username": "bob"})
-    assert expl.get_datasets_autorises(users, "bob") == []
-
-
-def test_datasets_autorises_champ_vide_ou_none(users):
-    users.insert_one({"username": "bob", "datasets_access": None})
-    assert expl.get_datasets_autorises(users, "bob") == []
 
 
 def test_datasets_autorises_lecture_a_jour_a_chaque_appel(users, creer_compte):

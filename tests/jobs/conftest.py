@@ -23,6 +23,12 @@ def dossier_de_suivi_temporaire(monkeypatch, tmp_path):
     monkeypatch.setattr(worker, "DOSSIER_SUIVI", dossier)
 
 
+@pytest.fixture(autouse=True)
+def worker_non_arrete():
+    """Le signal d'arrêt du worker est partagé : on le remet à zéro avant chaque test."""
+    worker.arret_worker.clear()
+
+
 @pytest.fixture
 def jobs():
     """

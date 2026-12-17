@@ -29,6 +29,19 @@ La description OpenAPI de l'API est consultable dans `docs/openapi.json`.
 Les calculs se règlent avec `EVALUATION_NB_THREADS` et `EVALUATION_NB_WORKERS` dans le `.env`
 (après une modification : `docker compose up -d api`).
 
+## Plusieurs entraînements en même temps
+
+Le worker peut faire tourner plusieurs entraînements à la fois :
+
+- un seul entraînement par GPU ;
+- au maximum `WORKER_MAX_ENTRAINEMENTS` entraînements (fichier `.env`, 2 par défaut) ;
+- un seul entraînement par utilisateur, en attente ou en cours ;
+- un seul patching à la fois, en parallèle des entraînements.
+
+Un entraînement dont le GPU est occupé reste en attente, puis démarre tout seul.
+Après une modification du `.env`, lancer `docker compose up -d worker` quand aucun
+entraînement ne tourne.
+
 ## Prérequis
 
 - Docker et Docker Compose
@@ -179,6 +192,28 @@ Pour lancer les tests :
 python -m pytest -q --cov=modules
 ```
 
+Pour lancer seulement les tests d'intégration, ou seulement les tests unitaires :
+
+```bash
+python -m pytest -m integration
+python -m pytest -m "not integration"
+```
+
+## Contrôles avant chaque commit (pre-commit)
+
+Deux contrôles se lancent automatiquement à chaque `git commit` (y compris avec le bouton Commit de VS Code) : `ruff` (qualité du code) et `detect-secrets` (aucun mot de passe ni clé dans le code). À installer une seule fois par copie du dépôt :
+
+```bash
+pip install -r requirements-dev.txt
+pre-commit install
+```
+
+Pour les lancer à la main sur tous les fichiers : `pre-commit run --all-files`. Quand un contrôle refuse le commit, lire le message, corriger, ajouter à nouveau les fichiers modifiés (`git add`), puis refaire le commit. Détails dans `docs/ci.md`.
+
 ## Vérification automatique
 
 À chaque push sur GitHub, les tests sont lancés et les images Docker sont construites pour vérifier qu'elles fonctionnent. Le détail est dans `docs/ci.md`.
+
+## Livraison des images
+
+Quand la CI réussit sur `main`, les images Docker sont publiées sur GHCR (le registre d'images de GitHub) avec un numéro de version, et une release GitHub est créée. Pour installer une version publiée sur une machine (ou revenir à une version précédente), utiliser `docker-compose.prod.yml`. Le détail, y compris la configuration des secrets GitHub, est dans `docs/cd.md`.

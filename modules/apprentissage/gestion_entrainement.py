@@ -45,13 +45,13 @@ from modules.db_mongo import get_users_collection
 from modules.jobs import (
     ANNULE,
     EN_ATTENTE,
+    EN_COURS,
     ERREUR,
     ETATS_NON_FINIS,
     INTERROMPU,
     TYPE_ENTRAINEMENT,
     creer_job,
     demander_arret,
-    existe_job_actif,
     get_jobs_collection,
     lister_jobs,
     masquer_job,
@@ -171,12 +171,13 @@ def lancer_entrainement(dataset, config: dict, gpu: int, utilisateur=None):
     utilisateur : nom de l'utilisateur qui lance l'entraînement. Sans nom,
                   le lancement est refusé.
 
-    C'est le worker qui lance le script, dès qu'il est disponible. Les
+    C'est le worker qui lance le script, dès que le GPU choisi est libre. Les
     vérifications rapides (CSV présents, configuration valide) sont faites
     ici pour que l'utilisateur voie l'erreur tout de suite.
 
     Lève PermissionError si l'utilisateur n'a pas le droit d'utiliser le
-    dataset, RuntimeError si un entraînement est déjà en attente ou en cours,
+    dataset, RuntimeError si cet utilisateur a déjà un entraînement en attente
+    ou en cours,
     et FileNotFoundError si un CSV est introuvable.
     """
     # Le droit sur le dataset est vérifié avant tout le reste
@@ -184,13 +185,11 @@ def lancer_entrainement(dataset, config: dict, gpu: int, utilisateur=None):
 
     jobs = get_jobs_collection()
 
-    # Un seul entraînement à la fois, tous utilisateurs confondus. Le message
-    # ne donne aucun détail sur l'entraînement d'une autre personne.
-    if existe_job_actif(jobs, TYPE_ENTRAINEMENT):
-        mien = dernier_entrainement(jobs, utilisateur)
-        if mien is not None and mien["etat"] in ETATS_NON_FINIS:
-            raise RuntimeError("Vous avez déjà un entraînement en attente ou en cours.")
-        raise RuntimeError("Un autre utilisateur a un entraînement en cours. Réessayez plus tard.")
+    # Un seul entraînement à la fois par utilisateur. Les autres utilisateurs
+    # peuvent en lancer en même temps : le worker partage les GPU entre eux.
+    mien = dernier_entrainement(jobs, utilisateur)
+    if mien is not None and mien["etat"] in ETATS_NON_FINIS:
+        raise RuntimeError("Vous avez déjà un entraînement en attente ou en cours.")
 
     # Les CSV d'entraînement, et de validation seulement si elle est activée,
     # doivent exister (sinon FileNotFoundError)
@@ -239,6 +238,7 @@ def construire_run(job: dict) -> dict:
     return {
         "job_id": job["_id"],
         "pid": job.get("pid"),
+        "gpu": job.get("gpu"),
         "dossier": dossier,
         "vivant": etat in ETATS_NON_FINIS,
         "en_attente": etat == EN_ATTENTE,
@@ -247,6 +247,17 @@ def construire_run(job: dict) -> dict:
         "statut": statut,
         "config": config,
     }
+
+
+def gpus_avec_entrainement(jobs) -> set:
+    """
+    Renvoie les numéros des GPU sur lesquels un entraînement tourne.
+
+    Seuls les numéros sont renvoyés : aucune information sur la personne qui
+    a lancé l'entraînement.
+    """
+    en_cours = lister_jobs(jobs, TYPE_ENTRAINEMENT, etats=(EN_COURS,))
+    return {job["gpu"] for job in en_cours if job.get("gpu") is not None}
 
 
 def dernier_entrainement(jobs, utilisateur):
@@ -272,6 +283,7 @@ def lire_run_en_cours(utilisateur):
     Dictionnaire renvoyé :
         job_id        : identifiant du job dans MongoDB
         pid           : numéro du processus (côté worker)
+        gpu           : numéro du GPU demandé
         dossier       : dossier du run, ou None tant que le worker n'a pas
                         démarré le job
         vivant        : True si l'entraînement attend ou tourne

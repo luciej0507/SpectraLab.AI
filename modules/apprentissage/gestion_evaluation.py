@@ -249,7 +249,7 @@ def lire_journal(dossier, nb_lignes: int = 20, brut: bool = False, nom_journal: 
 
     lignes = texte.splitlines()
     if not brut:
-        lignes = [l for l in lignes if any(marqueur in l for marqueur in MARQUEURS_JOURNAL)]
+        lignes = [ligne for ligne in lignes if any(marqueur in ligne for marqueur in MARQUEURS_JOURNAL)]
     return "\n".join(lignes[-nb_lignes:])
 
 
