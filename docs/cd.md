@@ -1,6 +1,6 @@
 # Documentation de la chaîne de livraison continue de l'application (CD)
 
-Projet : application SpectraLab.IA (LabISEN, imagerie hyperspectrale).
+Projet : application SpectraLab.AI (LabISEN, imagerie hyperspectrale).
 Dernière mise à jour : 17/12/2026.
 
 ## 1. Objectif
@@ -73,21 +73,22 @@ Ce job reçoit le droit `packages: write`, nécessaire pour envoyer des images d
 
 Il démarre après `packaging`. Ses étapes : récupérer le code, préparer le nom de l'image, libérer de la place disque sur la machine GitHub, construire la cible `ml`, vérifier que `torch`, `anomalib`, `mlflow` et `fastapi` s'importent, se connecter, publier.
 
-Ce job est configuré avec `continue-on-error` : s'il échoue (manque de place ou de temps sur la machine GitHub), la livraison continue quand même, et la release précise le résultat. Dans ce cas, l'image `ml` se construit sur le serveur avec `docker compose up -d --build`, comme avant.
+Ce job est configuré avec `continue-on-error` : s'il échoue (manque de place ou de temps sur la machine GitHub), la livraison continue quand même, et la release précise le résultat. Dans ce cas, l'image `ml` se construit sur le serveur avec `docker compose up -d --build`, comme avant. Lors de la première exécution réelle, ce job a réussi en 12 min 22 s : l'image `ml` tient sur la machine GitHub gratuite.
 
 ### Job `livraison`
 
 Il ne s'exécute que si le job `packaging` a réussi. Il crée une release GitHub dont le nom est le numéro de version, rattachée au commit validé, avec la liste des images publiées et les modifications depuis la version précédente (générées par GitHub). Il reçoit le droit `contents: write`, nécessaire pour créer une release.
 
-La livraison choisie est une release et non une pull request : elle donne un point de repère daté et permanent pour chaque version, ce qui sert directement au retour arrière.
+La livraison choisie est une release et non une pull request : elle donne un point de repère daté et permanent pour chaque version, ce qui sert directement au retour arrière. La toute première release liste toutes les pull requests fusionnées depuis le début du dépôt ; les suivantes ne listent que les changements depuis la version précédente.
 
 ## 6. Installation et configuration de la chaîne
 
 Aucun secret n'est à créer. À faire :
 
 1. Ajouter `cd.yml` au dépôt et le fusionner dans `main` par une pull request. Si la branche de travail est `dev`, la fusion de `dev` dans `main` déclenche la première exécution.
-2. Si le job `packaging` échoue avec un refus d'écriture (`denied` ou `permission_denied`), ouvrir Settings, Actions, General, Workflow permissions et choisir « Read and write permissions ». Le workflow demande déjà lui-même les droits utiles job par job : ce réglage n'est utile que si le dépôt impose une limite plus stricte.
-3. Après la première publication, ouvrir l'onglet Packages du profil GitHub, puis chaque paquet (`spectralab-app`, `spectralab-mlflow`, `spectralab-ml`) :
+2. **Première publication de chaque image.** Lors de la première exécution réelle (17/12/2026), GHCR a refusé l'écriture (`error from registry: denied`) au premier envoi des images `spectralab-app` et `spectralab-mlflow` : le paquet est créé, mais le dépôt n'y a pas encore accès en écriture. Corriger pour chaque paquet : onglet Packages du profil, ouvrir le paquet, Package settings, section Manage Actions access, Add Repository, choisir le dépôt, rôle Write. Puis relancer la chaîne. Ce réglage n'est à faire qu'une fois par image.
+3. Si le refus persiste, ouvrir Settings, Actions, General, Workflow permissions et choisir « Read and write permissions ». Le workflow demande déjà lui-même les droits utiles job par job : ce réglage n'est utile que si le dépôt impose une limite plus stricte.
+4. Après la première publication, ouvrir l'onglet Packages du profil GitHub, puis chaque paquet (`spectralab-app`, `spectralab-mlflow`, `spectralab-ml`) :
     - vérifier qu'il est relié au dépôt (c'est le rôle du label ajouté à la construction) ; sinon, utiliser « Connect repository » ;
     - vérifier sa visibilité dans Package settings. Une image privée demande une connexion pour être téléchargée ; une image publique non. Passer en public (Change visibility) seulement après accord du tuteur.
 
@@ -116,6 +117,15 @@ Test de la chaîne sur GitHub, après la fusion de `cd.yml` dans `main` :
 4. Vérifier dans l'onglet **Releases** que la release existe.
 
 Test de la condition de livraison : dans une branche de test, introduire volontairement une erreur dans le job `packaging` (par exemple changer le port testé de l'étape « Tester l'image de l'application »), lancer la chaîne à la main sur cette branche et vérifier que le job `livraison` n'est pas exécuté et qu'aucune release n'apparaît. Supprimer ensuite la branche de test.
+
+### Résultats observés le 17/12/2026
+
+| Exécution | Déclenchement | Résultat |
+|---|---|---|
+| n°1 | Automatique, à la fusion de `dev` dans `main`, après la CI | `packaging` en échec à la publication (`denied`, droits du paquet) ; `packaging-ml` et `livraison` non exécutés ; aucune release créée |
+| n°2 | Manuel (Run workflow), après correction des droits des paquets | Succès en 15 min 2 s : `packaging` 2 min 18 s, `packaging-ml` 12 min 22 s, `livraison` 5 s ; trois paquets publiés ; release `build-2` créée |
+
+L'exécution n°1 montre que le déclenchement automatique fonctionne et que la livraison ne s'exécute pas quand le packaging échoue, sans avoir besoin de provoquer une erreur exprès. Les captures d'écran de ces deux exécutions peuvent servir de preuve dans le rapport.
 
 ## 8. Consulter le résultat
 
@@ -201,7 +211,8 @@ Les anciennes images restent sous le compte de l'ancien propriétaire. Je n'ai p
 | Symptôme | Cause probable | Solution |
 |---|---|---|
 | La chaîne ne se lance pas après la CI | `cd.yml` n'est pas encore dans `main`, ou le nom du workflow `CI` a changé | Fusionner `cd.yml` dans `main` ; vérifier `name: CI` dans `ci.yml` |
-| `denied` ou `permission_denied` à la publication | Droits d'écriture des workflows limités par le dépôt | Settings, Actions, General, Workflow permissions : « Read and write permissions » |
+| `error from registry: denied` à la publication, après l'envoi des couches | Premier envoi d'un nouveau paquet : le dépôt n'a pas encore accès en écriture au paquet | Package settings du paquet, Manage Actions access, Add Repository, rôle Write (section 6, étape 2), puis relancer |
+| `denied` ou `permission_denied` qui persiste | Droits d'écriture des workflows limités par le dépôt | Settings, Actions, General, Workflow permissions : « Read and write permissions » |
 | Le test de l'image de l'application échoue | Streamlit ne démarre pas dans l'image | Lire les logs affichés par l'étape, reproduire en local (section 7) |
 | Le job `packaging-ml` échoue (`no space left on device`, ou dépassement de durée) | Image trop lourde pour la machine GitHub | Normal et sans conséquence sur la livraison ; construire l'image sur le serveur |
 | Le job `livraison` échoue (`Resource not accessible by integration`) | Droit d'écriture refusé | Settings, Actions, General, Workflow permissions : « Read and write permissions » |
@@ -211,8 +222,8 @@ Les anciennes images restent sous le compte de l'ancien propriétaire. Je n'ai p
 
 ## 14. Limites connues
 
-- La chaîne n'a pas été exécutée au moment de la rédaction de ce document : la première exécution réelle doit confirmer les durées et le comportement du job `packaging-ml`.
-- L'image `ml` utilise CUDA : elle est lourde, et sa publication depuis une machine GitHub gratuite n'est pas garantie.
+- L'image `ml` utilise CUDA : elle est lourde. Elle a été construite et publiée en 12 min 22 s sur la machine GitHub gratuite le 17/12/2026, mais cela peut cesser de fonctionner si les dépendances grossissent. Le job `packaging-ml` est prévu pour échouer sans bloquer la livraison.
+- Chaque nouveau paquet demande de donner l'accès au dépôt lors de son premier envoi (section 6, étape 2).
 - Aucun déploiement automatique : l'installation d'une version reste une action manuelle.
 - Le numéro de version est un compteur (`build-12`), pas un numéro sémantique (1.2.0).
 - Les images sont attachées au compte personnel qui possède le dépôt (section 12). La visibilité par défaut des paquets, les quotas de stockage et de transfert et le comportement lors d'un transfert de dépôt sont à vérifier dans la documentation de GitHub.

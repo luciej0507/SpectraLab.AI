@@ -1,5 +1,5 @@
 """
-Page d'accueil de l'application SpectraVision (ISEN / LabISEN).
+Page d'accueil de l'application SpectraLab.AI (ISEN / LabISEN).
 
 C'est le fichier "point d'entrée" de l'appli Streamlit multipage :
 il est affiché par défaut au lancement, avant tout autre onglet.

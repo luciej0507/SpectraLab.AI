@@ -1,6 +1,6 @@
 # Stratégie de test du modèle
 
-Projet : application SpectraLab.IA (LabISEN, imagerie hyperspectrale).
+Projet : application SpectraLab.AI (LabISEN, imagerie hyperspectrale).
 Dernière mise à jour : 16/12/2026.
 
 ## 1. Objectif
