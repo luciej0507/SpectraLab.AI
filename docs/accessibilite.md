@@ -1,6 +1,6 @@
 # Note d'accessibilité
 
-Projet : application SpectraLab.IA (LabISEN, imagerie hyperspectrale).
+Projet : application SpectraLab.AI (LabISEN, imagerie hyperspectrale).
 Dernière mise à jour : 20/11/2026.
 
 ## 1. Objectif
