@@ -54,6 +54,10 @@ def comptes(users, monkeypatch):
 # authenticate
 # ---------------------------------------------------------------------------
 
+def test_authenticate_mot_de_passe_trop_long_ne_plante_pas(comptes):
+    """Un mot de passe de plus de 72 octets est simplement refusé."""
+    assert auth.authenticate("alice", "x" * 200) is None
+
 def test_authenticate_bons_identifiants(comptes):
     """Les bons identifiants renvoient le document de l'utilisateur."""
     user = auth.authenticate("alice", "secret123")

@@ -11,6 +11,7 @@ jamais écrasé.
 Ce module n'importe jamais Streamlit.
 """
 
+import logging
 import os
 import re
 import shutil
@@ -22,6 +23,8 @@ from modules.datasets.stats import SPLITS
 # Un nom (de dataset ou d'utilisateur) ne contient que des lettres, des
 # chiffres, des tirets et des underscores : pas de "/" ni de ".."
 MOTIF_NOM = re.compile(r"^[A-Za-z0-9_-]+$")
+
+journal = logging.getLogger("upload")
 
 
 def nom_valide(nom: str) -> bool:
@@ -63,6 +66,14 @@ def supprimer_dossier(chemin: str) -> None:
     Sert uniquement à nettoyer un dataset à moitié envoyé après une erreur.
     """
     shutil.rmtree(chemin)
+
+
+def _nettoyer_dossier(chemin: str) -> None:
+    """Supprime un dataset à moitié envoyé, pour pouvoir réessayer."""
+    try:
+        supprimer_dossier(chemin)
+    except OSError:
+        pass
 
 
 def _preparer_entrees(archive):
@@ -146,6 +157,14 @@ def envoyer_zip(fichier_zip, username: str, nom_dataset: str):
     if erreur:
         return False, erreur, None
 
+    # Refus d'une archive chiffrée : flag_bits indique si un fichier est protégé
+    for info, _ in entrees:
+        if info.flag_bits & 0x1:
+            return False, (
+                "L'archive est protégée par un mot de passe. "
+                "Créez une archive sans mot de passe."
+            ), None
+
     # Refus si le dataset existe déjà
     if os.path.exists(chemin):
         return False, "Un dataset portant ce nom existe déjà.", None
@@ -167,12 +186,17 @@ def envoyer_zip(fichier_zip, username: str, nom_dataset: str):
             with archive.open(info) as source, open(cible, "wb") as destination:
                 shutil.copyfileobj(source, destination)
     except OSError as erreur_envoi:
-        # On nettoie le dataset à moitié envoyé, pour pouvoir réessayer
-        try:
-            supprimer_dossier(chemin)
-        except OSError:
-            pass
+        # Erreur d'écriture sur le disque
+        _nettoyer_dossier(chemin)
         return False, f"L'envoi a échoué : {erreur_envoi}", None
+    except Exception:
+        # Archive abîmée ou format de compression non pris en charge
+        journal.exception("Extraction impossible du dataset %s", chemin)
+        _nettoyer_dossier(chemin)
+        return False, (
+            "L'envoi a échoué : l'archive est abîmée ou son format "
+            "n'est pas pris en charge."
+        ), None
 
     return True, f"Le dataset « {nom_dataset} » a été envoyé ({len(entrees)} éléments).", chemin
 

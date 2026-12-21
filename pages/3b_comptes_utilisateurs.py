@@ -14,6 +14,7 @@ import streamlit as st
 from pymongo.errors import DuplicateKeyError
 
 from modules.comptes.auth import require_role
+from modules.comptes.sessions import get_sessions_collection
 from modules.datasets.exploration_dataset import chemin_relatif
 from modules.datasets.chemins import DATASETS_PATH
 from modules.db_mongo import get_users_collection
@@ -322,7 +323,14 @@ def render_accounts(users) -> None:
         error = validate_new_password(new_password, new_password_confirm)
         if error:
             st.error(error)
-        elif reset_password(users, selected_user["_id"], new_password):
+        elif reset_password(
+            users,
+            get_sessions_collection(),
+            selected_user["_id"],
+            new_password,
+            # La session de l'admin connecté n'est pas fermée
+            jeton_a_garder=st.session_state.get("jeton_session"),
+        ):
             flash(
                 "success",
                 "Mot de passe défini pour le compte : " + selected_username,

@@ -1,4 +1,7 @@
 [client]
+# Les détails techniques des erreurs (traces Python) ne sont pas affichés à
+# l'utilisateur. Ils restent dans les logs : docker compose logs streamlit
+showErrorDetails = "none"
 # Désactive le menu de navigation automatique dans la sidebar.
 # On construit à la place un menu horizontal maison (voir modules/topnav.py).
 showSidebarNavigation = false

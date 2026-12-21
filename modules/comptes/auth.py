@@ -17,6 +17,7 @@ from modules.comptes.sessions import (
     lire_session,
     supprimer_session,
 )
+from modules.comptes.users import TAILLE_MAX_MOT_DE_PASSE
 from modules.db_mongo import get_users_collection
 
 
@@ -41,7 +42,9 @@ def authenticate(username: str, password: str) -> Optional[dict]:
         return None
 
     stored_hash = user["password_hash"].encode("utf-8")
-    entered_password = password.encode("utf-8")
+    # On coupe à 72 octets, la limite de bcrypt : un mot de passe trop long
+    # ne fait plus planter la page, et les anciens comptes continuent de marcher
+    entered_password = password.encode("utf-8")[:TAILLE_MAX_MOT_DE_PASSE]
 
     if bcrypt.checkpw(entered_password, stored_hash):
         return user

@@ -237,3 +237,34 @@ def test_ajouter_dataset_pas_d_acces_si_l_envoi_echoue(
 
     assert succes is False
     assert users.find_one({"username": "alice"})["datasets_access"] == []
+
+
+# --------------------------------------------- archives chiffrées ou abîmées
+
+
+def test_envoyer_zip_refuse_une_archive_chiffree(disque, fabriquer_zip):
+    contenu = bytearray(fabriquer_zip({"Train/a.bil": b"1"}).getvalue())
+    # On active le bit "chiffré" dans les deux en-têtes du fichier zip
+    contenu[contenu.find(b"PK\x03\x04") + 6] |= 1
+    contenu[contenu.find(b"PK\x01\x02") + 8] |= 1
+
+    succes, message, chemin = upload.envoyer_zip(io.BytesIO(bytes(contenu)), "alice", "ds1")
+
+    assert succes is False
+    assert "mot de passe" in message
+    assert chemin is None
+    assert "/data/alice/ds1" not in disque.dossiers
+
+
+def test_envoyer_zip_nettoie_si_archive_abimee(disque, fabriquer_zip):
+    contenu = bytearray(fabriquer_zip({"Train/a.bil": b"abcdefgh" * 10}).getvalue())
+    # On abîme les données du fichier (juste après son en-tête et son nom)
+    debut = contenu.find(b"Train/a.bil") + len("Train/a.bil")
+    contenu[debut:debut + 4] = b"\xff\xff\xff\xff"
+
+    succes, message, chemin = upload.envoyer_zip(io.BytesIO(bytes(contenu)), "alice", "ds1")
+
+    assert succes is False
+    assert message.startswith("L'envoi a échoué")
+    assert chemin is None
+    assert "/data/alice/ds1" not in disque.dossiers

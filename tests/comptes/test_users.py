@@ -9,9 +9,11 @@ les accents ou la formulation.
 from datetime import datetime
 
 import bcrypt
+import mongomock
 import pytest
 from pymongo.errors import DuplicateKeyError
 
+from modules.comptes.sessions import creer_session, lire_session
 from modules.comptes.users import (
     create_user,
     create_users_from_rows,
@@ -300,13 +302,44 @@ def test_reset_password_definit_le_mot_de_passe(users, creer_compte):
     """Un compte en attente reçoit un mot de passe haché et vérifiable."""
     compte = creer_compte("alice", password_hash=None)
 
-    resultat = reset_password(users, compte["_id"], "nouveau123")
+    sessions = mongomock.MongoClient().db.sessions
+
+    resultat = reset_password(users, sessions, compte["_id"], "nouveau123")
 
     en_base = users.find_one({"_id": compte["_id"]})
     assert resultat is True
     assert en_base["password_hash"] != "nouveau123"
     assert bcrypt.checkpw(b"nouveau123", en_base["password_hash"].encode("utf-8"))
     assert is_password_pending(en_base) is False
+
+
+def test_reset_password_ferme_les_anciennes_sessions(users, creer_compte):
+    """Seules la session gardée et celles des autres comptes restent ouvertes."""
+    alice = creer_compte("alice")
+    bob = creer_compte("bob")
+    sessions = mongomock.MongoClient().db.sessions
+    ancienne = creer_session(sessions, alice["_id"])
+    gardee = creer_session(sessions, alice["_id"])
+    autre_compte = creer_session(sessions, bob["_id"])
+
+    reset_password(users, sessions, alice["_id"], "nouveau123", jeton_a_garder=gardee)
+
+    assert lire_session(sessions, ancienne) is None
+    assert lire_session(sessions, gardee) == alice["_id"]
+    assert lire_session(sessions, autre_compte) == bob["_id"]
+
+
+# "é" compte pour 2 octets : 37 "é" font 74 octets
+@pytest.mark.parametrize("mot_de_passe", ["x" * 73, "é" * 37])
+def test_mot_de_passe_trop_long_refuse(users, mot_de_passe):
+    champs = champs_valides(password=mot_de_passe, password_confirm=mot_de_passe)
+
+    assert "trop long" in validate_new_user(**champs, users=users)
+    assert "trop long" in validate_new_password(mot_de_passe, mot_de_passe)
+
+
+def test_mot_de_passe_de_72_octets_accepte():
+    assert validate_new_password("x" * 72, "x" * 72) is None
 
 
 # ---------------------------------------------------------------------------
