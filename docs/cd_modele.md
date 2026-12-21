@@ -124,7 +124,14 @@ Utiliser un dossier de travail neuf à chaque essai, et le supprimer ensuite (il
 | AUC minimale fixée à 1,01 | modèle refusé, code d'erreur 1 |
 | Même modèle sans entraînement (4 essais) | AUC de 0,00 : il serait refusé |
 
-Résultats de la première exécution sur GitHub : à compléter (durées, numéro de release, captures d'écran).
+### Sur GitHub Actions (21/12/2026)
+
+| Exécution | Résultat |
+|---|---|
+| Déclenchée par un push sur `main` (commit `141c334`) | Succès en 4 min 54 s : `tests` 1 min 53 s, `modele` 2 min 30 s, `livraison` 10 s. Release `modele-1` créée avec `modele.zip` (17,4 Mo) et `fiche_modele.json` |
+| Lancement manuel avec une AUC minimale de 1,01 | Étape « Valider le modèle » en échec (« Modèle refusé : AUC de 1.0000, inférieure au minimum de 1.01 »), job `livraison` non exécuté |
+
+L'AUC ne peut pas dépasser 1 : exiger 1,01 force donc le refus, ce qui permet de vérifier que la validation bloque la livraison.
 
 ## 9. Utiliser le paquet
 
@@ -134,8 +141,23 @@ Le fichier `modele.zip` se télécharge depuis la release. Le modèle est enregi
 
 - Les données artificielles sont très faciles à séparer : une AUC de 1,00 ne dit rien de la qualité sur de vraies données.
 - L'alias `production` est posé dans un MLflow effacé à la fin de l'exécution. La trace conservée est la release.
-- La promotion des vrais modèles du serveur n'est pas encore automatisée. Évolution prévue : un script lancé sur le serveur, avec la même règle d'AUC.
+- La mise en production des vrais modèles du serveur n'est pas encore en place (évolution prévue ci-dessous).
 - Avec un dépôt privé et un serveur dédié, un runner GitHub permettrait d'entraîner sur GPU avec un jeu de référence réel.
+
+### Évolution prévue : mettre un modèle en production depuis l'application
+
+Cette évolution n'est pas développée. Elle appliquerait la règle de la chaîne aux vrais modèles, sans commande à lancer sur le serveur.
+
+1. L'utilisateur calcule le seuil puis le test de son modèle, comme aujourd'hui.
+2. Il clique sur un bouton « Mettre en production ».
+3. Streamlit appelle une nouvelle route de l'API, par exemple `POST /modeles/{run_id}/promotion`.
+4. L'API vérifie que le modèle appartient à l'utilisateur et que celui-ci a toujours accès au dataset, puis applique `valider_modele` à `test_auc`.
+5. Si le modèle est accepté, elle pose un alias dans le registre MLflow du serveur. Sinon, l'application affiche la raison du refus.
+
+Points à décider avant de la développer :
+
+- qui peut promouvoir : le propriétaire du modèle ou l'administrateur ;
+- un alias par dataset (par exemple `production_avoine`), car tous les modèles sont des versions du même nom `fastflow_streamlit` et un alias ne désigne qu'une version à la fois.
 
 ## 11. Accessibilité
 
