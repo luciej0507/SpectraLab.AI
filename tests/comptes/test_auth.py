@@ -7,6 +7,8 @@ Deux éléments sont remplacés pendant les tests (avec monkeypatch) :
 - st.session_state : simple dictionnaire (fixture session_state du conftest)
 """
 
+from datetime import datetime, timedelta, timezone
+
 import mongomock
 import bcrypt
 import pytest
@@ -20,6 +22,14 @@ def sessions(monkeypatch):
     """Fausse collection "sessions" : aucune connexion à la vraie base."""
     collection = mongomock.MongoClient().db.sessions
     monkeypatch.setattr(auth, "get_sessions_collection", lambda: collection)
+    return collection
+
+
+@pytest.fixture(autouse=True)
+def tentatives(monkeypatch):
+    """Fausse collection des échecs de connexion."""
+    collection = mongomock.MongoClient().db.tentatives_connexion
+    monkeypatch.setattr(auth, "get_tentatives_collection", lambda: collection)
     return collection
 
 
@@ -53,6 +63,45 @@ def comptes(users, monkeypatch):
 # ---------------------------------------------------------------------------
 # authenticate
 # ---------------------------------------------------------------------------
+
+def echouer(username, nombre):
+    """Fait plusieurs essais avec un mauvais mot de passe."""
+    for _ in range(nombre):
+        auth.authenticate(username, "mauvais")
+
+
+def test_blocage_apres_5_echecs(comptes):
+    """Une fois bloqué, même le bon mot de passe est refusé."""
+    echouer("alice", 5)
+
+    assert auth.authenticate("alice", "secret123") is None
+    assert auth.minutes_avant_nouvel_essai("alice") == 15
+    # Les autres comptes ne sont pas touchés
+    assert auth.authenticate("admin1", "adminpass") is not None
+
+
+def test_une_connexion_reussie_remet_le_compteur_a_zero(comptes):
+    echouer("alice", 4)
+    assert auth.authenticate("alice", "secret123") is not None
+    echouer("alice", 4)
+
+    assert auth.minutes_avant_nouvel_essai("alice") == 0
+
+
+def test_le_blocage_prend_fin(comptes, tentatives):
+    echouer("alice", 5)
+    # On simule le temps qui passe en mettant la date d'expiration dans le passé
+    hier = datetime.now(timezone.utc) - timedelta(days=1)
+    tentatives.update_one({"_id": "alice"}, {"$set": {"expire_le": hier}})
+
+    assert auth.authenticate("alice", "secret123") is not None
+
+
+def test_identifiant_inconnu_bloque_de_la_meme_facon(comptes):
+    echouer("inconnu", 5)
+
+    assert auth.minutes_avant_nouvel_essai("inconnu") == 15
+
 
 def test_authenticate_mot_de_passe_trop_long_ne_plante_pas(comptes):
     """Un mot de passe de plus de 72 octets est simplement refusé."""

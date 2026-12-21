@@ -17,11 +17,44 @@ from modules.comptes.sessions import (
     lire_session,
     supprimer_session,
 )
+from modules.comptes.tentatives import (
+    effacer_echecs,
+    get_tentatives_collection,
+    minutes_de_blocage,
+    noter_echec,
+)
 from modules.comptes.users import TAILLE_MAX_MOT_DE_PASSE
 from modules.db_mongo import get_users_collection
 
 
+def minutes_avant_nouvel_essai(username: str) -> int:
+    """Minutes de blocage restantes pour cet identifiant (0 s'il n'est pas bloqué)."""
+    return minutes_de_blocage(get_tentatives_collection(), username)
+
+
 def authenticate(username: str, password: str) -> Optional[dict]:
+    """
+    Vérifie les identifiants, en limitant le nombre d'essais.
+
+    Retourne le document utilisateur si les identifiants sont corrects, sinon
+    None. Après 5 échecs, l'identifiant est bloqué 15 minutes : même le bon mot
+    de passe est alors refusé.
+    """
+    tentatives = get_tentatives_collection()
+    if minutes_de_blocage(tentatives, username) > 0:
+        return None
+
+    user = _verifier_identifiants(username, password)
+    # Les échecs sont comptés même pour un identifiant inconnu : le message de
+    # blocage ne permet donc pas de deviner quels comptes existent
+    if user is None:
+        noter_echec(tentatives, username)
+    else:
+        effacer_echecs(tentatives, username)
+    return user
+
+
+def _verifier_identifiants(username: str, password: str) -> Optional[dict]:
     """
     Vérifie le couple username / password.
 

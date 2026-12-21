@@ -9,7 +9,11 @@ Utilise modules/comptes/auth.py pour vérifier les identifiants et gérer la ses
 
 import streamlit as st
 
-from modules.comptes.auth import authenticate_with_role, login_user
+from modules.comptes.auth import (
+    authenticate_with_role,
+    login_user,
+    minutes_avant_nouvel_essai,
+)
 from ui.topnav import configurer_page, render_topnav
 
 configurer_page("Connexion")
@@ -64,4 +68,11 @@ with col_centre:
             st.success("Connexion réussie.")
             st.switch_page(page)
         else:
-            st.error("Identifiants incorrects.")
+            minutes = minutes_avant_nouvel_essai(username)
+            if minutes:
+                st.error(
+                    "Trop de tentatives de connexion. "
+                    f"Réessayez dans {minutes} min."
+                )
+            else:
+                st.error("Identifiants incorrects.")
