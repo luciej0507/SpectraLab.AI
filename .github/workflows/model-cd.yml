@@ -1,0 +1,163 @@
+# Livraison continue du modèle : teste, entraîne, valide puis livre un modèle.
+#
+#   1) job "tests"      : tests des données, du modèle et de la règle de validation
+#   2) job "modele"     : mini entraînement sur données artificielles, évaluation,
+#                         validation (AUC minimale) et préparation du paquet
+#   3) job "livraison"  : publie le paquet dans une release GitHub "modele-N"
+#
+# Chaque job ne démarre que si le précédent a réussi.
+# Aucun secret à créer. Le détail est dans docs/cd_modele.md.
+
+name: CD modele
+
+# Quand le workflow se lance
+on:
+  # Quand le code du modèle change sur la branche main
+  push:
+    branches: [main]
+    paths:
+      - "modules/apprentissage/**"
+      - "modules/datasets/stats.py"
+      - "modules/config.py"
+      - "scripts/chaine_modele.py"
+      - "scripts/creer_mini_dataset.py"
+      - "requirements-ci-ml.txt"
+      - ".github/workflows/model-cd.yml"
+  # Ou à la main : onglet Actions > CD modele > Run workflow
+  workflow_dispatch:
+    inputs:
+      auc_minimale:
+        description: "AUC minimale pour accepter le modèle (1.01 = refus forcé, pour tester)"
+        required: false
+        default: "0.80"
+
+# Droits par défaut : lecture seule
+permissions:
+  contents: read
+
+jobs:
+
+  # -------------------------------------------------------------------------
+  # Job 1 : les tests. Rien n'est entraîné si un test échoue.
+  # -------------------------------------------------------------------------
+  tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            requirements-ci-ml.txt
+
+      # Torch en version CPU (la machine GitHub n'a pas de GPU)
+      - name: Installer les dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-ci-ml.txt
+
+      - name: Tester les données (structure et patching)
+        run: python -m pytest -q tests/datasets/test_stats.py tests/patching
+
+      - name: Tester le modèle et la règle de validation
+        run: python -m pytest -q tests/modele tests/evaluation/test_validation.py
+
+  # -------------------------------------------------------------------------
+  # Job 2 : entraînement, validation et packaging
+  # -------------------------------------------------------------------------
+  modele:
+    runs-on: ubuntu-latest
+    needs: tests
+
+    # Réglages communs aux étapes du job
+    env:
+      # Valeur saisie au lancement manuel (0.80 lors d'un push)
+      AUC_MINIMALE: ${{ inputs.auc_minimale || '0.80' }}
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            requirements-ci-ml.txt
+
+      - name: Installer les dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-ci-ml.txt
+
+      # Les étapes partagent le même dossier de travail ($RUNNER_TEMP/chaine)
+      - name: Créer et vérifier le mini dataset
+        run: python scripts/chaine_modele.py donnees --dossier "$RUNNER_TEMP/chaine"
+
+      - name: Préparer les patches
+        run: python scripts/chaine_modele.py patching --dossier "$RUNNER_TEMP/chaine"
+
+      - name: Entraîner le mini modèle
+        run: python scripts/chaine_modele.py entrainement --dossier "$RUNNER_TEMP/chaine"
+
+      - name: Calculer le seuil et l'AUC
+        run: python scripts/chaine_modele.py evaluation --dossier "$RUNNER_TEMP/chaine"
+
+      # Si le modèle est refusé, cette étape échoue et la chaîne s'arrête ici
+      - name: Valider le modèle
+        run: python scripts/chaine_modele.py validation --dossier "$RUNNER_TEMP/chaine" --auc-minimale "$AUC_MINIMALE"
+
+      - name: Préparer le paquet
+        run: python scripts/chaine_modele.py paquet --dossier "$RUNNER_TEMP/chaine"
+
+      # Garde le paquet pour le job suivant (et téléchargeable depuis GitHub)
+      - name: Conserver le paquet
+        uses: actions/upload-artifact@v4
+        with:
+          name: paquet-modele
+          path: |
+            ${{ runner.temp }}/chaine/modele.zip
+            ${{ runner.temp }}/chaine/paquet/fiche_modele.json
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  # Job 3 : livraison (release GitHub)
+  # -------------------------------------------------------------------------
+  livraison:
+    runs-on: ubuntu-latest
+    needs: modele
+    # Droit d'écriture nécessaire pour créer une release
+    permissions:
+      contents: write
+
+    steps:
+      - name: Récupérer le paquet
+        uses: actions/download-artifact@v4
+        with:
+          name: paquet-modele
+          path: livraison
+
+      # "--latest=false" : la release du modèle ne remplace pas la dernière
+      # version de l'application (release "build-N") sur la page du dépôt.
+      - name: Créer la release du modèle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: modele-${{ github.run_number }}
+        run: |
+          gh release create "$VERSION" \
+            livraison/modele.zip livraison/paquet/fiche_modele.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --latest=false \
+            --title "Modèle de démonstration $VERSION" \
+            --notes "Modèle validé par la chaîne, entraîné sur des données artificielles. Voir docs/cd_modele.md."
