@@ -168,8 +168,13 @@ jobs:
       #    failles connues. "--no-deps" : on vérifie seulement les versions écrites
       #    dans les fichiers, sans installer les paquets.
       #    requirements-ml.txt n'est pas vérifié ici (index PyTorch particulier).
+      #
+      #    Exception : CVE-2026-137940 (Pillow 13.0.0, fonction ImageMath). Aucune
+      #    version corrigée n'est publiée (13.0.0 est la dernière) et le code
+      #    n'utilise pas ImageMath. Exception notée le 23/12/2026.
+      #    À RETIRER dès que Pillow publie un correctif (voir docs/ci.md).
       - name: Chercher les failles connues
-        run: pip-audit -r requirements.txt -r requirements-api.txt -r requirements-dev.txt --no-deps
+        run: pip-audit -r requirements.txt -r requirements-api.txt -r requirements-dev.txt --no-deps --ignore-vuln CVE-2026-137940
 
   # Sixième job : recherche de secrets (mot de passe, clé, jeton) oubliés dans le
   # code. C'est la même vérification que le contrôle "detect-secrets" lancé

@@ -99,7 +99,7 @@ L'image du worker (service `worker`, qui contient torch) n'est pas construite en
 | 1 | Récupérer le code | Télécharge le dépôt sur la machine (`actions/checkout`) |
 | 2 | Installer Python | Installe Python 3.12 |
 | 3 | Installer pip-audit | `pip install pip-audit` |
-| 4 | Chercher les failles connues | Exécute `pip-audit` sur `requirements.txt`, `requirements-api.txt` et `requirements-dev.txt`, avec `--no-deps` (seules les versions écrites dans les fichiers sont vérifiées) |
+| 4 | Chercher les failles connues | Exécute `pip-audit` sur `requirements.txt`, `requirements-api.txt` et `requirements-dev.txt`, avec `--no-deps` (seules les versions écrites dans les fichiers sont vérifiées). Une faille est ignorée volontairement (voir section 11) |
 
 Le fichier `requirements-ml.txt` (torch, anomalib, mlflow) n'est pas vérifié par ce job, car il utilise un index de téléchargement particulier (PyTorch). Sa vérification est à ajouter après une première exécution réussie du job.
 
@@ -162,7 +162,7 @@ Pour lancer aussi les contrôles de qualité et de sécurité en local :
 ```
 pip install ruff pip-audit
 ruff check .
-pip-audit -r requirements.txt -r requirements-api.txt -r requirements-dev.txt --no-deps
+pip-audit -r requirements.txt -r requirements-api.txt -r requirements-dev.txt --no-deps --ignore-vuln CVE-2026-137940
 ```
 
 Si cette procédure réussit, la CI réussit presque toujours.
@@ -219,6 +219,7 @@ Le contrôle `docker` peut être ajouté de la même façon aux contrôles oblig
 ## 11. Limites connues et évolutions prévues
 
 - La couverture de `modules/` était d'environ 51 % lors de la première mise en place ; elle était d'environ 80 % après les tests du modèle (compétence C12) puis d'un peu plus de 70 % après le tri des tests du 16/12 (voir `docs/strategie_tests.md`, à confirmer avec le rapport de la CI). Les scripts d'entraînement ne sont pas exécutés par les tests (l'entraînement est facultatif pour C12).
+- Une faille est ignorée volontairement par `pip-audit` : CVE-2026-137940 (Pillow 13.0.0, fonction `ImageMath`, dépassement d'entier), signalée le 23/12/2026. Aucune version corrigée n'est publiée (13.0.0 est la dernière) et le code n'utilise pas `ImageMath`. L'option `--ignore-vuln CVE-2026-137940` est dans `ci.yml` et dans la commande de la procédure locale. **À retirer dès que Pillow publie un correctif** : mettre Pillow à jour, puis supprimer l'option.
 - Les tests du modèle vérifient son entrée et sa sortie sur des données artificielles, pas la qualité d'un modèle réel.
 - Les contrôles avant commit (`pre-commit`) sont locaux : ils doivent être installés sur chaque copie du dépôt et peuvent être contournés (`git commit --no-verify`). Les jobs `qualite` et `secrets` de la CI refont les mêmes vérifications côté GitHub.
 - Le contrôle de qualité utilise seulement les règles de base de `ruff` (pas de règles de style ni de longueur de ligne). `pip-audit` ne vérifie pas encore `requirements-ml.txt`, et `bandit` n'est pas utilisé (voir la justification en section 2).
