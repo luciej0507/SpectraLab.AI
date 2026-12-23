@@ -10,6 +10,7 @@ from typing import Optional
 import bcrypt
 import streamlit as st
 
+from modules import journal_securite
 from modules.comptes.sessions import (
     NOM_COOKIE,
     creer_session,
@@ -42,6 +43,7 @@ def authenticate(username: str, password: str) -> Optional[dict]:
     """
     tentatives = get_tentatives_collection()
     if minutes_de_blocage(tentatives, username) > 0:
+        journal_securite.noter("connexion_bloquee", username)
         return None
 
     user = _verifier_identifiants(username, password)
@@ -49,6 +51,7 @@ def authenticate(username: str, password: str) -> Optional[dict]:
     # blocage ne permet donc pas de deviner quels comptes existent
     if user is None:
         noter_echec(tentatives, username)
+        journal_securite.noter("connexion_echec", username)
     else:
         effacer_echecs(tentatives, username)
     return user
@@ -112,6 +115,7 @@ def login_user(user: dict) -> None:
     jeton = creer_session(get_sessions_collection(), user["_id"])
     st.session_state["jeton_session"] = jeton
     st.session_state["cookie_a_ecrire"] = jeton
+    journal_securite.noter("connexion_ok", user["username"])
 
 
 def _remplir_session(user: dict) -> None:

@@ -9,6 +9,19 @@ import mongomock
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def journal_securite_factice(monkeypatch):
+    """
+    Fausse collection "journal_securite" pour tous les tests : aucune écriture
+    dans la vraie base. Renvoie la collection, pour vérifier ce qui est noté.
+    """
+    from modules import journal_securite
+
+    collection = mongomock.MongoClient().db.journal_securite
+    monkeypatch.setattr(journal_securite, "get_journal_securite_collection", lambda: collection)
+    return collection
+
+
 @pytest.fixture
 def users():
     """

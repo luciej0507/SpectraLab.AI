@@ -12,7 +12,7 @@ La page se rafraîchit toute seule.
 import pandas as pd
 import streamlit as st
 
-from modules import monitoring
+from modules import journal_securite, monitoring
 from modules.accueil_user import formater_date, formater_duree
 from modules.api_client import api_disponible
 from modules.comptes.auth import require_role
@@ -29,6 +29,9 @@ INTERVALLE_RAFRAICHISSEMENT = 30
 
 # Nombre maximum de lignes dans un tableau
 NB_LIGNES = 20
+
+# Nombre de lignes du journal de sécurité
+NB_LIGNES_SECURITE = 50
 
 # Au-delà de NB_LIGNES_SANS_DEFILEMENT lignes, le tableau a une hauteur fixe
 # (en pixels) et une barre de défilement
@@ -281,6 +284,30 @@ def section_evaluations(evaluations, noms):
         for e in evaluations[:NB_LIGNES]
     ])
 
+def section_securite():
+    """Échecs de connexion des dernières 24 h, puis derniers événements de sécurité."""
+    st.subheader("Journal de sécurité")
+    st.metric("Échecs de connexion (24 h)", journal_securite.compter_echecs(24))
+
+    evenements = journal_securite.lire_evenements(NB_LIGNES_SECURITE)
+    if not evenements:
+        st.info("Aucun événement pour le moment.")
+        return
+    tableau([
+        {
+            "Date": formater_date(e["date"]),
+            "Événement": journal_securite.EVENEMENTS.get(e["evenement"], e["evenement"]),
+            "Auteur": e.get("auteur") or INCONNU,
+            "Compte concerné": e.get("cible") or INCONNU,
+        }
+        for e in evenements
+    ])
+    st.caption(
+        f"Les {NB_LIGNES_SECURITE} derniers événements. "
+        f"Les lignes sont gardées {journal_securite.DUREE_CONSERVATION_JOURS} jours."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Page
 # ---------------------------------------------------------------------------
@@ -303,7 +330,9 @@ def tableau_de_bord():
 
     section_alertes(monitoring.calculer_alertes(calculs, resume, analyses, api_repond))
 
-    onglet_calculs, onglet_api, onglet_modeles = st.tabs(["Calculs", "API", "Modèles"])
+    onglet_calculs, onglet_api, onglet_modeles, onglet_securite = st.tabs(
+        ["Calculs", "API", "Modèles", "Sécurité"]
+    )
     with onglet_calculs:
         section_calculs(calculs)
     with onglet_api:
@@ -311,6 +340,8 @@ def tableau_de_bord():
     with onglet_modeles:
         section_anomalies(analyses, noms)
         section_evaluations(evaluations, noms)
+    with onglet_securite:
+        section_securite()
 
 
 configurer_page("Espace Admin")

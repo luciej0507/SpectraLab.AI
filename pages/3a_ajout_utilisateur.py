@@ -13,6 +13,7 @@ import pandas as pd
 import streamlit as st
 from pymongo.errors import DuplicateKeyError
 
+from modules import journal_securite
 from modules.comptes.auth import require_role
 from modules.datasets.chemins import DATASETS_PATH
 from modules.db_mongo import get_users_collection
@@ -155,6 +156,9 @@ def render_add_single(users) -> None:
         st.error("Ce nom d'utilisateur existe déjà.")
         return
 
+    journal_securite.noter(
+        "compte_cree", st.session_state.get("username"), created["username"]
+    )
     st.session_state["ajout_created"] = created
     st.rerun()
 
@@ -469,6 +473,12 @@ def render_add_csv(users) -> None:
         with st.spinner("Import en cours..."):
             created, failed_create = create_users_from_rows(users, to_create)
             updated, failed_update = update_users_from_rows(users, to_update)
+
+        journal_securite.noter(
+            "comptes_importes",
+            st.session_state.get("username"),
+            f"{len(created)} créé(s), {len(updated)} mis à jour",
+        )
 
         # Lignes rejetées : à corriger, ou refusées par la base à l'écriture
         rejected = [

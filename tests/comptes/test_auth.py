@@ -80,6 +80,24 @@ def test_blocage_apres_5_echecs(comptes):
     assert auth.authenticate("admin1", "adminpass") is not None
 
 
+def test_le_journal_note_connexion_echec_blocage_et_succes(comptes, journal_securite_factice):
+    echouer("alice", 5)
+    auth.authenticate("alice", "secret123")
+    tentatives = auth.get_tentatives_collection()
+    tentatives.delete_one({"_id": "alice"})
+    auth.login_user(comptes.find_one({"username": "alice"}))
+
+    evenements = [e["evenement"] for e in journal_securite_factice.find({})]
+    assert evenements == ["connexion_echec"] * 5 + ["connexion_bloquee", "connexion_ok"]
+    assert all(e["auteur"] == "alice" for e in journal_securite_factice.find({}))
+
+
+def test_le_journal_ne_contient_pas_le_mot_de_passe(comptes, journal_securite_factice):
+    auth.authenticate("alice", "mauvais_mdp_unique")
+
+    assert "mauvais_mdp_unique" not in str(list(journal_securite_factice.find({})))
+
+
 def test_une_connexion_reussie_remet_le_compteur_a_zero(comptes):
     echouer("alice", 4)
     assert auth.authenticate("alice", "secret123") is not None
