@@ -237,3 +237,95 @@ def test_ajouter_dataset_pas_d_acces_si_l_envoi_echoue(
 
     assert succes is False
     assert users.find_one({"username": "alice"})["datasets_access"] == []
+
+
+# --------------------------------------------- archives chiffrées ou abîmées
+
+
+def test_envoyer_zip_refuse_une_archive_chiffree(disque, fabriquer_zip):
+    contenu = bytearray(fabriquer_zip({"Train/a.bil": b"1"}).getvalue())
+    # On active le bit "chiffré" dans les deux en-têtes du fichier zip
+    contenu[contenu.find(b"PK\x03\x04") + 6] |= 1
+    contenu[contenu.find(b"PK\x01\x02") + 8] |= 1
+
+    succes, message, chemin = upload.envoyer_zip(io.BytesIO(bytes(contenu)), "alice", "ds1")
+
+    assert succes is False
+    assert "mot de passe" in message
+    assert chemin is None
+    assert "/data/alice/ds1" not in disque.dossiers
+
+
+def test_envoyer_zip_nettoie_si_archive_abimee(disque, fabriquer_zip):
+    contenu = bytearray(fabriquer_zip({"Train/a.bil": b"abcdefgh" * 10}).getvalue())
+    # On abîme les données du fichier (juste après son en-tête et son nom)
+    debut = contenu.find(b"Train/a.bil") + len("Train/a.bil")
+    contenu[debut:debut + 4] = b"\xff\xff\xff\xff"
+
+    succes, message, chemin = upload.envoyer_zip(io.BytesIO(bytes(contenu)), "alice", "ds1")
+
+    assert succes is False
+    assert message.startswith("L'envoi a échoué")
+    assert chemin is None
+    assert "/data/alice/ds1" not in disque.dossiers
+
+
+# ------------------------------------------------------------------ limites
+
+
+def test_envoyer_zip_refuse_trop_de_fichiers(monkeypatch, disque, fabriquer_zip):
+    monkeypatch.setattr(upload, "NB_FICHIERS_MAX", 2)
+    archive = fabriquer_zip({"Train/a": b"1", "Train/b": b"2", "Train/c": b"3"})
+
+    succes, message, chemin = upload.envoyer_zip(archive, "alice", "ds1")
+
+    assert succes is False
+    assert "trop de fichiers" in message
+    assert chemin is None
+    assert "/data/alice/ds1" not in disque.dossiers
+
+
+def test_envoyer_zip_refuse_une_archive_trop_volumineuse(monkeypatch, disque, fabriquer_zip):
+    monkeypatch.setattr(upload, "TAILLE_MAX_DECOMPRESSEE", 100)
+    archive = fabriquer_zip({"Train/a.bil": b"x" * 101})
+
+    succes, message, chemin = upload.envoyer_zip(archive, "alice", "ds1")
+
+    assert succes is False
+    assert "trop volumineuse" in message
+    assert "sur le serveur" in message
+    assert "/data/alice/ds1" not in disque.dossiers
+
+
+def test_envoyer_zip_accepte_une_archive_a_la_limite(monkeypatch, disque, fabriquer_zip):
+    monkeypatch.setattr(upload, "TAILLE_MAX_DECOMPRESSEE", 100)
+    archive = fabriquer_zip({"Train/a.bil": b"x" * 100})
+
+    succes, _, _ = upload.envoyer_zip(archive, "alice", "ds1")
+
+    assert succes is True
+
+
+def test_envoyer_zip_refuse_si_le_disque_est_trop_plein(monkeypatch, disque, fabriquer_zip):
+    # 50 octets libres seulement : 100 octets (+ 10 %) ne rentrent pas
+    monkeypatch.setattr(upload.shutil, "disk_usage", lambda chemin: SimpleNamespace(free=50))
+    archive = fabriquer_zip({"Train/a.bil": b"x" * 100})
+
+    succes, message, _ = upload.envoyer_zip(archive, "alice", "ds1")
+
+    assert succes is False
+    assert "pas assez de place" in message
+    assert "/data/alice/ds1" not in disque.dossiers
+
+
+def test_envoyer_zip_taille_falsifiee_ne_peut_pas_ecrire_plus(disque, fabriquer_zip):
+    """Une taille annoncée trop petite fait échouer l'envoi, et rien ne reste."""
+    contenu = bytearray(fabriquer_zip({"Train/a.bil": b"x" * 5000}).getvalue())
+    # On falsifie la taille annoncée (octets 24 à 28 de l'en-tête du répertoire central)
+    contenu[contenu.find(b"PK\x01\x02") + 24] = 10
+
+    succes, _, chemin = upload.envoyer_zip(io.BytesIO(bytes(contenu)), "alice", "ds1")
+
+    assert succes is False
+    assert chemin is None
+    assert "/data/alice/ds1" not in disque.dossiers

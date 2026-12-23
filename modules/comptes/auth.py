@@ -10,6 +10,7 @@ from typing import Optional
 import bcrypt
 import streamlit as st
 
+from modules import journal_securite
 from modules.comptes.sessions import (
     NOM_COOKIE,
     creer_session,
@@ -17,10 +18,46 @@ from modules.comptes.sessions import (
     lire_session,
     supprimer_session,
 )
+from modules.comptes.tentatives import (
+    effacer_echecs,
+    get_tentatives_collection,
+    minutes_de_blocage,
+    noter_echec,
+)
+from modules.comptes.users import TAILLE_MAX_MOT_DE_PASSE
 from modules.db_mongo import get_users_collection
 
 
+def minutes_avant_nouvel_essai(username: str) -> int:
+    """Minutes de blocage restantes pour cet identifiant (0 s'il n'est pas bloqué)."""
+    return minutes_de_blocage(get_tentatives_collection(), username)
+
+
 def authenticate(username: str, password: str) -> Optional[dict]:
+    """
+    Vérifie les identifiants, en limitant le nombre d'essais.
+
+    Retourne le document utilisateur si les identifiants sont corrects, sinon
+    None. Après 5 échecs, l'identifiant est bloqué 15 minutes : même le bon mot
+    de passe est alors refusé.
+    """
+    tentatives = get_tentatives_collection()
+    if minutes_de_blocage(tentatives, username) > 0:
+        journal_securite.noter("connexion_bloquee", username)
+        return None
+
+    user = _verifier_identifiants(username, password)
+    # Les échecs sont comptés même pour un identifiant inconnu : le message de
+    # blocage ne permet donc pas de deviner quels comptes existent
+    if user is None:
+        noter_echec(tentatives, username)
+        journal_securite.noter("connexion_echec", username)
+    else:
+        effacer_echecs(tentatives, username)
+    return user
+
+
+def _verifier_identifiants(username: str, password: str) -> Optional[dict]:
     """
     Vérifie le couple username / password.
 
@@ -41,7 +78,9 @@ def authenticate(username: str, password: str) -> Optional[dict]:
         return None
 
     stored_hash = user["password_hash"].encode("utf-8")
-    entered_password = password.encode("utf-8")
+    # On coupe à 72 octets, la limite de bcrypt : un mot de passe trop long
+    # ne fait plus planter la page, et les anciens comptes continuent de marcher
+    entered_password = password.encode("utf-8")[:TAILLE_MAX_MOT_DE_PASSE]
 
     if bcrypt.checkpw(entered_password, stored_hash):
         return user
@@ -76,6 +115,7 @@ def login_user(user: dict) -> None:
     jeton = creer_session(get_sessions_collection(), user["_id"])
     st.session_state["jeton_session"] = jeton
     st.session_state["cookie_a_ecrire"] = jeton
+    journal_securite.noter("connexion_ok", user["username"])
 
 
 def _remplir_session(user: dict) -> None:

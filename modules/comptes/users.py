@@ -17,6 +17,27 @@ from typing import Optional
 import bcrypt
 from pymongo.errors import DuplicateKeyError
 
+from modules.comptes.sessions import supprimer_sessions_utilisateur
+
+
+# bcrypt ne prend en compte que les 72 premiers octets d'un mot de passe.
+# Au-delà, les versions récentes lèvent une erreur.
+# Un caractère accentué compte pour 2 octets.
+TAILLE_MAX_MOT_DE_PASSE = 72
+
+
+def verifier_longueur_mot_de_passe(password: str) -> Optional[str]:
+    """
+    Vérifie que le mot de passe n'est pas trop long pour bcrypt.
+    Renvoie un message d'erreur, ou None si tout est valide.
+    """
+    if len(password.encode("utf-8")) > TAILLE_MAX_MOT_DE_PASSE:
+        return (
+            "Le mot de passe est trop long : 72 caractères au maximum "
+            "(moins s'il contient des accents)."
+        )
+    return None
+
 
 def hash_password(password: str) -> str:
     """Hash bcrypt du mot de passe, prêt à être stocké en base."""
@@ -49,18 +70,21 @@ def validate_new_password(password: str, password_confirm: str) -> Optional[str]
         return "Le mot de passe ne peut pas être vide."
     if password != password_confirm:
         return "Les mots de passe ne correspondent pas."
-    return None
+    return verifier_longueur_mot_de_passe(password)
 
 
-def reset_password(users, user_id, password: str) -> bool:
+def reset_password(users, sessions, user_id, password: str, jeton_a_garder=None) -> bool:
     """
     Définit ou remplace le mot de passe d'un compte (stocké hashé).
+    Les sessions ouvertes avec l'ancien mot de passe sont fermées, sauf
+    celle du jeton "jeton_a_garder" (l'admin qui change son propre mot de passe).
     Renvoie True si le compte existait, False s'il a été supprimé entre temps.
     """
     result = users.update_one(
         {"_id": user_id},
         {"$set": {"password_hash": hash_password(password)}},
     )
+    supprimer_sessions_utilisateur(sessions, user_id, jeton_a_garder)
     return result.matched_count > 0
 
 
@@ -87,6 +111,9 @@ def validate_new_user(nom: str, prenom: str, username: str, password: str,
         return "Le mot de passe ne peut pas être vide."
     if password != password_confirm:
         return "Les mots de passe ne correspondent pas."
+    erreur_longueur = verifier_longueur_mot_de_passe(password)
+    if erreur_longueur:
+        return erreur_longueur
     if users.find_one({"username": username.strip()}):
         return "Ce nom d'utilisateur existe déjà."
     return None

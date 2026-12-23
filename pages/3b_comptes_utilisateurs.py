@@ -13,7 +13,9 @@ import pandas as pd
 import streamlit as st
 from pymongo.errors import DuplicateKeyError
 
+from modules import journal_securite
 from modules.comptes.auth import require_role
+from modules.comptes.sessions import get_sessions_collection
 from modules.datasets.exploration_dataset import chemin_relatif
 from modules.datasets.chemins import DATASETS_PATH
 from modules.db_mongo import get_users_collection
@@ -90,6 +92,9 @@ def dialog_delete_user(username: str) -> None:
     with col_confirm:
         if st.button("Confirmer la suppression", type="primary", width="stretch"):
             if delete_user(users, user["_id"]):
+                journal_securite.noter(
+                    "compte_supprime", st.session_state.get("username"), username
+                )
                 flash("success", "Compte supprimé avec succès : " + username, "comptes")
                 # Les lignes du tableau ont changé de position : on efface la sélection
                 st.session_state["comptes_table_id"] += 1
@@ -276,6 +281,9 @@ def render_accounts(users) -> None:
                     st.error("Ce compte n'existe plus.")
                 else:
                     new_username = edit_username.strip()
+                    journal_securite.noter(
+                        "compte_modifie", current_username, new_username
+                    )
                     # Si l'admin renomme son propre compte, on met à jour sa
                     # session pour que les contrôles de suppression restent
                     # corrects.
@@ -322,7 +330,17 @@ def render_accounts(users) -> None:
         error = validate_new_password(new_password, new_password_confirm)
         if error:
             st.error(error)
-        elif reset_password(users, selected_user["_id"], new_password):
+        elif reset_password(
+            users,
+            get_sessions_collection(),
+            selected_user["_id"],
+            new_password,
+            # La session de l'admin connecté n'est pas fermée
+            jeton_a_garder=st.session_state.get("jeton_session"),
+        ):
+            journal_securite.noter(
+                "mot_de_passe_change", st.session_state.get("username"), selected_username
+            )
             flash(
                 "success",
                 "Mot de passe défini pour le compte : " + selected_username,

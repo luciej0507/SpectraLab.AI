@@ -20,6 +20,7 @@ sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 import bcrypt
 
+from modules.comptes.users import verifier_longueur_mot_de_passe
 from modules.db_mongo import get_users_collection
 
 # Connexion à la base Mongo
@@ -54,6 +55,11 @@ def main() -> None:
 
     if password != password_confirm:
         print("Les mots de passe ne correspondent pas.")
+        return
+
+    erreur = verifier_longueur_mot_de_passe(password)
+    if erreur:
+        print(erreur)
         return
     # Hashage du mot de passe avec bcrypt
     password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt())

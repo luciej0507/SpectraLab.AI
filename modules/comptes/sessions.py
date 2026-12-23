@@ -79,3 +79,16 @@ def supprimer_session(sessions, jeton: str) -> None:
     """Supprime la session de ce jeton (déconnexion)."""
     if jeton:
         sessions.delete_one({"_id": empreinte(jeton)})
+
+
+def supprimer_sessions_utilisateur(sessions, user_id, jeton_a_garder=None) -> None:
+    """
+    Supprime toutes les sessions d'un compte (après un changement de mot de passe).
+
+    La session du jeton "jeton_a_garder" est conservée, s'il est fourni.
+    """
+    filtre = {"user_id": user_id}
+    if jeton_a_garder:
+        # "$ne" signifie "différent de"
+        filtre["_id"] = {"$ne": empreinte(jeton_a_garder)}
+    sessions.delete_many(filtre)
