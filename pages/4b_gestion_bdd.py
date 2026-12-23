@@ -254,6 +254,12 @@ def afficher_formulaire_ajout(users, username: str) -> None:
 
     with st.expander("Ajouter une base de données"):
         st.caption(
+            "Cet envoi convient aux petits jeux de données (archive de 2 Go "
+            "maximum). Pour un dataset volumineux, penser à le déposer "
+            "directement sur le serveur puis contacter l'administrateur pour "
+            "qu'il vous donne l'accès."
+        )
+        st.caption(
             "L'archive zip doit contenir les dossiers Train, Test et Val. "
             "Consultez la page Mode d'emploi pour connaître la structure attendue."
         )

@@ -26,6 +26,16 @@ MOTIF_NOM = re.compile(r"^[A-Za-z0-9_-]+$")
 
 journal = logging.getLogger("upload")
 
+# Limites d'un envoi par l'application (les gros datasets sont déposés
+# directement sur le serveur). L'archive envoyée fait 2 Go au maximum
+# (maxUploadSize dans .streamlit/config.toml) : les cubes HSI se compressent
+# peu, 10 Go décompressés laissent donc une large marge.
+TAILLE_MAX_DECOMPRESSEE = 10 * 1024**3  # en octets
+NB_FICHIERS_MAX = 2000
+
+# Place libre exigée sur le disque : la taille de l'archive décompressée + 10 %
+MARGE_DISQUE = 1.1
+
 
 def nom_valide(nom: str) -> bool:
     """Indique si un nom est utilisable comme nom de dossier sur le serveur."""
@@ -74,6 +84,51 @@ def _nettoyer_dossier(chemin: str) -> None:
         supprimer_dossier(chemin)
     except OSError:
         pass
+
+
+def _texte_taille(octets: int) -> str:
+    """Écrit une taille en Go (ou en Mo si elle est inférieure à 1 Go)."""
+    if octets >= 1024**3:
+        return f"{octets / 1024**3:.0f} Go"
+    return f"{octets / 1024**2:.0f} Mo"
+
+
+def _dossier_existant(chemin: str) -> str:
+    """Renvoie le premier dossier existant en remontant depuis `chemin`."""
+    while chemin and not os.path.isdir(chemin):
+        chemin = os.path.dirname(chemin)
+    return chemin or "/"
+
+
+def _verifier_limites(entrees, chemin: str):
+    """
+    Vérifie le nombre de fichiers, la taille une fois décompressé et la place
+    disponible sur le serveur. Renvoie un message d'erreur, ou None si tout va bien.
+
+    Les tailles viennent de l'archive. Si elles sont falsifiées, l'extraction
+    échoue (le module zipfile ne lit jamais plus que la taille annoncée).
+    """
+    fichiers = [info for info, _ in entrees if not info.is_dir()]
+
+    if len(fichiers) > NB_FICHIERS_MAX:
+        return (
+            f"L'archive contient trop de fichiers ({len(fichiers)}) : "
+            f"{NB_FICHIERS_MAX} au maximum."
+        )
+
+    total = sum(info.file_size for info in fichiers)
+    if total > TAILLE_MAX_DECOMPRESSEE:
+        return (
+            "L'archive est trop volumineuse une fois décompressée : "
+            f"{_texte_taille(TAILLE_MAX_DECOMPRESSEE)} au maximum. "
+            "Pour un gros dataset, déposez-le directement sur le serveur."
+        )
+
+    libre = shutil.disk_usage(_dossier_existant(chemin)).free
+    if libre < total * MARGE_DISQUE:
+        return "Il n'y a pas assez de place sur le serveur pour cet envoi."
+
+    return None
 
 
 def _preparer_entrees(archive):
@@ -168,6 +223,11 @@ def envoyer_zip(fichier_zip, username: str, nom_dataset: str):
     # Refus si le dataset existe déjà
     if os.path.exists(chemin):
         return False, "Un dataset portant ce nom existe déjà.", None
+
+    # Refus d'une archive trop grosse (avant d'écrire quoi que ce soit)
+    erreur_limites = _verifier_limites(entrees, chemin)
+    if erreur_limites:
+        return False, erreur_limites, None
 
     # Envoi : on recrée l'arborescence puis on copie chaque fichier
     try:
