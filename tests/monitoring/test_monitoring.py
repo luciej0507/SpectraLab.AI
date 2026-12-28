@@ -22,9 +22,10 @@ def jobs():
     return mongomock.MongoClient().db.jobs
 
 
-def calcul(etat="termine", duree_s=60, par_api=True):
+def calcul(etat="termine", duree_s=60, par_api=True, age_jours=0):
     """Fabrique un calcul, comme ceux renvoyés par lire_calculs."""
-    return {"etat": etat, "duree_s": duree_s, "par_api": par_api}
+    date = maintenant() - timedelta(days=age_jours)
+    return {"etat": etat, "duree_s": duree_s, "par_api": par_api, "date": date}
 
 
 def requete(statut, duree_ms=10):
@@ -35,7 +36,7 @@ def requete(statut, duree_ms=10):
 def analyses(*taux, run_id="modele1"):
     """Fabrique des analyses de cubes d'un modèle, à partir de leurs taux d'anomalies."""
     return [
-        {"run_id": run_id, "taux": t, "cube": f"cube{i}", "dataset": "ble", "date": None}
+        {"run_id": run_id, "taux": t, "cube": f"cube{i}", "dataset": "ble", "date": maintenant()}
         for i, t in enumerate(taux)
     ]
 
@@ -57,14 +58,34 @@ def test_calcul_arrete_par_l_utilisateur_ignore():
 
 
 @pytest.mark.parametrize("minutes, par_api, alerte_attendue", [
-    (12, True, False),    # durée normale
-    (25, True, True),     # calcul de l'API trop long
+    (25, True, False),    # durée normale
+    (75, True, True),     # calcul de l'API trop long
     (300, False, False),  # un entraînement long est normal
 ])
 def test_alerte_durees(minutes, par_api, alerte_attendue):
-    """Seuls les calculs de l'API de plus de 20 minutes déclenchent l'alerte."""
+    """Seuls les calculs de l'API de plus de 60 minutes déclenchent l'alerte."""
     calculs = [calcul(duree_s=minutes * 60, par_api=par_api)]
     assert bool(monitoring.alerte_durees(calculs)) == alerte_attendue
+
+
+def test_alerte_ancienne_disparait():
+    """Un calcul long fini depuis plus de 7 jours n'est plus signalé."""
+    ancien = calcul(duree_s=75 * 60, age_jours=8)
+    assert monitoring.alerte_durees([ancien]) == []
+    # Mais un calcul encore en cours reste signalé
+    en_cours = calcul("en cours", duree_s=8 * 24 * 3600, age_jours=8)
+    assert len(monitoring.alerte_durees([en_cours])) == 1
+
+
+def test_alerte_lue_masquee_puis_reaffichee():
+    """Une alerte lue est masquée, jusqu'à ce qu'un nouveau cas se produise."""
+    collection = mongomock.MongoClient().db.alertes_lues
+    ancienne = monitoring.alerte_durees([calcul(duree_s=75 * 60, age_jours=2)])
+    monitoring.marquer_lue(collection, ancienne[0], "admin")
+    assert monitoring.alertes_non_lues(ancienne, collection) == []
+
+    nouvelle = monitoring.alerte_durees([calcul(duree_s=75 * 60)])
+    assert monitoring.alertes_non_lues(nouvelle, collection) == nouvelle
 
 
 # ---------------------------------------------------------------------------
@@ -111,8 +132,8 @@ def test_alerte_anomalies_taux_inhabituel():
     """Un dernier cube très différent des précédents déclenche une alerte prudente."""
     messages = monitoring.alertes_anomalies(analyses(0.10, 0.11, 0.12, 0.50))
     assert len(messages) == 1
-    assert "à vérifier" in messages[0]
-    assert "cube3" in messages[0]
+    assert "à vérifier" in messages[0]["titre"]
+    assert "cube3" in messages[0]["titre"]
 
 
 def test_pas_d_alerte_anomalies_si_le_taux_est_proche():
@@ -136,7 +157,7 @@ def test_alerte_api_arretee():
     resume = monitoring.resumer_requetes([])
     messages = monitoring.calculer_alertes([], resume, [], False)
     assert len(messages) == 1
-    assert messages[0].startswith("L'API ne répond pas.")
+    assert messages[0]["titre"] == "L'API ne répond pas"
     assert monitoring.calculer_alertes([], resume, [], True) == []
 
 
@@ -198,9 +219,9 @@ def test_resume_par_route():
 
 
 def test_dernieres_erreurs():
-    """Seules les erreurs internes sont gardées, la plus récente en premier."""
+    """Les pannes et les refus sont gardés, la plus récente en premier."""
     ancienne = {**requete(500), "date": maintenant() - timedelta(hours=2)}
     recente = {**requete(503), "date": maintenant()}
     refus = {**requete(403), "date": maintenant()}
     erreurs = monitoring.dernieres_erreurs([ancienne, refus, recente])
-    assert [e["statut"] for e in erreurs] == [503, 500]
+    assert [e["statut"] for e in erreurs] == [403, 503, 500]

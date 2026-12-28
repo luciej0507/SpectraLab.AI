@@ -17,10 +17,11 @@ from datetime import timedelta
 from pathlib import Path
 from statistics import median
 
-from modules.accueil_user import en_utc, formater_date
+from modules.accueil_user import en_utc, formater_date, formater_duree
 from modules.api_client import api_disponible
 from modules.apprentissage.gestion_entrainement import lire_json
 from modules.datasets.chemins import DATASETS_PATH
+from modules.db_mongo import get_db
 from modules.datasets.exploration_dataset import chemin_relatif
 from modules.journal_api import get_journal_collection
 from modules.jobs import (
@@ -41,7 +42,10 @@ from modules.jobs import (
 # ---------------------------------------------------------------------------
 
 # Durée anormale d'un calcul de l'API (seuil, test ou cube), en minutes
-DUREE_MAX_CALCUL_MIN = 20
+DUREE_MAX_CALCUL_MIN = 60
+
+# Une alerte dont le dernier cas est plus ancien que ce délai disparaît
+DUREE_ALERTE_JOURS = 7
 
 # Alerte si plus de NB_ECHECS_MAX échecs parmi les NB_DERNIERS_CALCULS calculs finis
 NB_DERNIERS_CALCULS = 10
@@ -60,6 +64,22 @@ NB_CUBES_PRECEDENTS_MIN = 3
 
 # Nombre maximum de jobs lus dans la base
 LIMITE_JOBS = 200
+
+# Textes affichés pour les types et les états des calculs
+LIBELLES_TYPES = {
+    "patching": "Patching",
+    "entrainement": "Entraînement",
+    "evaluation": "Seuil ou test",
+    "inference_cube": "Analyse d'un cube",
+}
+LIBELLES_ETATS = {
+    "en attente": "En attente",
+    "en cours": "En cours",
+    "termine": "Terminé",
+    "erreur": "Erreur",
+    "annule": "Arrêté",
+    "interrompu": "Interrompu",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -164,6 +184,8 @@ def resumer_requetes(requetes):
     erreurs = sum(1 for r in requetes if r["statut"] >= 500)
     refus = sum(1 for r in requetes if 400 <= r["statut"] < 500)
     durees = [r["duree_ms"] for r in requetes]
+    # Date de l'erreur interne la plus récente (None s'il n'y en a pas)
+    dates_erreurs = [r["date"] for r in requetes if r["statut"] >= 500 and r.get("date")]
     return {
         "nombre": nombre,
         "erreurs": erreurs,
@@ -171,6 +193,7 @@ def resumer_requetes(requetes):
         "taux_erreur": erreurs / nombre if nombre else 0.0,
         "latence_mediane_ms": median(durees) if durees else None,
         "latence_max_ms": max(durees) if durees else None,
+        "derniere_erreur": max(dates_erreurs) if dates_erreurs else None,
     }
 
 
@@ -186,8 +209,11 @@ def resumer_par_route(requetes):
 
 
 def dernieres_erreurs(requetes, limite=10):
-    """Renvoie les dernières erreurs internes (codes 500 et plus), la plus récente en premier."""
-    erreurs = [r for r in requetes if r["statut"] >= 500]
+    """
+    Renvoie les dernières requêtes en échec, la plus récente en premier :
+    pannes (codes 500 et plus) et demandes refusées (codes 400 à 499).
+    """
+    erreurs = [r for r in requetes if r["statut"] >= 400]
     erreurs.sort(key=lambda r: r["date"], reverse=True)
     return erreurs[:limite]
 
@@ -292,89 +318,188 @@ def lire_evaluations(jobs):
 # ---------------------------------------------------------------------------
 # Alertes
 # ---------------------------------------------------------------------------
+# Une alerte est un dictionnaire :
+#   cle     : nom unique, utilisé pour se souvenir qu'elle a été lue
+#   titre   : ce qui se passe
+#   date    : date du dernier cas (None pour une panne en cours)
+#   lignes  : détail des cas concernés, affiché en tableau (peut être vide)
+#   conseil : ce qu'il faut faire
+
+def creer_alerte(cle, titre, conseil, date=None, lignes=None):
+    """Regroupe les informations d'une alerte dans un dictionnaire."""
+    return {"cle": cle, "titre": titre, "conseil": conseil, "date": date, "lignes": lignes or []}
+
+
+def est_recent(date):
+    """Indique si une date a moins de DUREE_ALERTE_JOURS jours."""
+    if date is None:
+        return False
+    return en_utc(date) >= maintenant() - timedelta(days=DUREE_ALERTE_JOURS)
+
+
+def lignes_calculs(calculs):
+    """Prépare le tableau qui détaille des calculs."""
+    return [
+        {
+            "Date": formater_date(c["date"]),
+            "Type": LIBELLES_TYPES.get(c.get("type"), c.get("type") or "n.d."),
+            "Utilisateur": c.get("utilisateur") or "n.d.",
+            "Durée": "n.d." if c["duree_s"] is None else formater_duree(c["duree_s"]),
+            "État": LIBELLES_ETATS.get(c["etat"], c["etat"]),
+        }
+        for c in calculs
+    ]
+
 
 def alerte_echecs(calculs):
     """Alerte s'il y a trop d'échecs parmi les derniers calculs finis."""
     finis = derniers_calculs_finis(calculs)
-    echecs = sum(1 for c in finis if c["etat"] != TERMINE)
-    if echecs <= NB_ECHECS_MAX:
+    echecs = [c for c in finis if c["etat"] != TERMINE]
+    # Les calculs sont rangés du plus récent au plus ancien
+    if len(echecs) <= NB_ECHECS_MAX or not est_recent(echecs[0]["date"]):
         return []
-    return [
-        f"Trop d'échecs : {echecs} sur les {len(finis)} derniers calculs finis. "
-        "À faire : dans l'onglet Calculs, repérer les erreurs et lire leur journal."
-    ]
+    return [creer_alerte(
+        "echecs",
+        f"Trop d'échecs : {len(echecs)} sur les {len(finis)} derniers calculs finis",
+        "Dans l'onglet Calculs, repérer les erreurs et lire leur journal.",
+        date=echecs[0]["date"],
+        lignes=lignes_calculs(echecs),
+    )]
 
 
 def alerte_durees(calculs):
-    """Alerte si un des derniers calculs de l'API a duré (ou dure) trop longtemps."""
+    """
+    Alerte si un des derniers calculs de l'API a duré (ou dure) trop longtemps.
+
+    Un calcul fini depuis plus de DUREE_ALERTE_JOURS jours est ignoré, un
+    calcul encore en cours est toujours signalé.
+    """
     calculs_api = [c for c in calculs if c["par_api"]][:NB_DERNIERS_CALCULS]
     limite = DUREE_MAX_CALCUL_MIN * 60
-    longs = [c for c in calculs_api if c["duree_s"] is not None and c["duree_s"] > limite]
+    longs = [
+        c for c in calculs_api
+        if c["duree_s"] is not None and c["duree_s"] > limite
+        and (c["etat"] == "en cours" or est_recent(c["date"]))
+    ]
     if not longs:
         return []
-    maximum = max(c["duree_s"] for c in longs) / 60
-    return [
-        f"Calculs trop longs : {len(longs)} de plus de {DUREE_MAX_CALCUL_MIN} minutes "
-        f"(le plus long : {maximum:.0f} minutes). "
-        "À faire : vérifier la charge du serveur."
-    ]
+    return [creer_alerte(
+        "durees",
+        f"Calculs trop longs : {len(longs)} de plus de {DUREE_MAX_CALCUL_MIN} minutes",
+        "Vérifier la charge du serveur.",
+        date=longs[0]["date"],
+        lignes=lignes_calculs(longs),
+    )]
 
 
 def alerte_erreurs_api(resume):
     """Alerte si le taux d'erreurs internes de l'API est trop élevé."""
     if resume["nombre"] < NB_REQUETES_MIN or resume["taux_erreur"] <= TAUX_ERREUR_MAX:
         return []
-    return [
-        f"Erreurs de l'API : {resume['erreurs']} erreurs internes sur "
+    return [creer_alerte(
+        "erreurs_api",
+        f"Pannes de l'API : {resume['erreurs']} sur "
         f"{resume['nombre']} requêtes ({resume['taux_erreur'] * 100:.0f} %) "
-        f"depuis {PERIODE_HEURES} heures. "
-        "À faire : lire le journal de l'API (docker compose logs api)."
-    ]
+        f"depuis {PERIODE_HEURES} heures",
+        "Voir le détail dans la partie API, puis le journal (docker compose logs api).",
+        date=resume["derniere_erreur"],
+    )]
 
 
-def alertes_anomalies(analyses):
+def alertes_anomalies(analyses, noms=None):
     """
     Pour chaque modèle, compare son dernier cube aux cubes précédents.
 
     Un écart ne prouve pas que le modèle se dégrade : le cube peut simplement
     être différent. Le message demande donc une vérification.
+
+    noms : noms lisibles des modèles (voir noms_modeles), facultatif.
     """
     # Regroupement par modèle (les analyses sont déjà dans l'ordre des dates)
     par_modele = {}
     for analyse in analyses:
         par_modele.setdefault(analyse["run_id"], []).append(analyse)
 
-    messages = []
-    for liste in par_modele.values():
+    alertes = []
+    for run_id, liste in par_modele.items():
         derniere = liste[-1]
         precedentes = liste[:-1]
-        if len(precedentes) < NB_CUBES_PRECEDENTS_MIN:
+        if len(precedentes) < NB_CUBES_PRECEDENTS_MIN or not est_recent(derniere["date"]):
             continue
         habituel = median(a["taux"] for a in precedentes)
         if abs(derniere["taux"] - habituel) <= ECART_ANOMALIES_MAX:
             continue
-        messages.append(
-            f"Taux d'anomalies inhabituel, à vérifier : {derniere['taux'] * 100:.0f} % pour le cube "
-            f"{derniere['cube']} (dataset {derniere['dataset']}, analysé le "
-            f"{formater_date(derniere['date'])}), contre {habituel * 100:.0f} % d'habitude avec ce modèle. "
-            "La cause peut être le cube et pas le modèle. "
-            "À faire : regarder la carte de ce cube dans la page Inférence."
-        )
-    return messages
+        alertes.append(creer_alerte(
+            f"anomalies_{run_id}",
+            f"Taux d'anomalies inhabituel, à vérifier : cube {derniere['cube']}",
+            "Regarder la carte de ce cube dans la page Inférence. La cause peut être "
+            "le cube et pas le modèle.",
+            date=derniere["date"],
+            lignes=[{
+                "Modèle": nom_modele(noms or {}, run_id),
+                "Dataset": derniere["dataset"],
+                "Analysé par": derniere.get("utilisateur") or "n.d.",
+                "Taux de ce cube": f"{derniere['taux'] * 100:.0f} %",
+                "Taux habituel": f"{habituel * 100:.0f} %",
+            }],
+        ))
+    return alertes
 
 
-def calculer_alertes(calculs, resume_api, analyses, api_repond):
-    """Renvoie la liste de tous les messages d'alerte (liste vide si tout va bien)."""
-    messages = []
+def calculer_alertes(calculs, resume_api, analyses, api_repond, noms=None):
+    """Renvoie la liste de toutes les alertes (liste vide si tout va bien)."""
+    alertes = []
     if not api_repond:
-        messages.append(
-            "L'API ne répond pas. À faire : vérifier son container (docker compose ps)."
-        )
-    messages += alerte_echecs(calculs)
-    messages += alerte_durees(calculs)
-    messages += alerte_erreurs_api(resume_api)
-    messages += alertes_anomalies(analyses)
-    return messages
+        # Panne en cours : pas de date, on ne peut pas la marquer comme lue
+        alertes.append(creer_alerte(
+            "api_arretee",
+            "L'API ne répond pas",
+            "Vérifier son container (docker compose ps).",
+        ))
+    alertes += alerte_echecs(calculs)
+    alertes += alerte_durees(calculs)
+    alertes += alerte_erreurs_api(resume_api)
+    alertes += alertes_anomalies(analyses, noms)
+    return alertes
+
+
+# ---------------------------------------------------------------------------
+# Alertes déjà lues (collection "alertes_lues")
+# ---------------------------------------------------------------------------
+
+def get_alertes_collection():
+    """Retourne la collection "alertes_lues" de la base de données."""
+    return get_db()["alertes_lues"]
+
+
+def marquer_lue(collection, alerte, utilisateur):
+    """Note qu'un administrateur a lu cette alerte (valable pour tous les administrateurs)."""
+    collection.replace_one(
+        {"_id": alerte["cle"]},
+        {
+            "_id": alerte["cle"],
+            "date_lue": en_utc(alerte["date"]),
+            "lu_par": utilisateur,
+            "lu_le": maintenant(),
+        },
+        upsert=True,
+    )
+
+
+def alertes_non_lues(alertes, collection):
+    """
+    Retire les alertes déjà lues. Une alerte lue réapparaît seulement si un
+    nouveau cas, plus récent, se produit.
+    """
+    visibles = []
+    for alerte in alertes:
+        lue = collection.find_one({"_id": alerte["cle"]})
+        if alerte["date"] is not None and lue is not None:
+            # MongoDB arrondit les dates : on tolère une seconde d'écart
+            if en_utc(alerte["date"]) <= en_utc(lue["date_lue"]) + timedelta(seconds=1):
+                continue
+        visibles.append(alerte)
+    return visibles
 
 
 # ---------------------------------------------------------------------------
@@ -396,8 +521,8 @@ def main():
 
     alertes = calculer_alertes(calculs, resume_api, analyses, api_disponible())
     print(f"Alertes : {len(alertes)}")
-    for message in alertes:
-        print(" -", message)
+    for alerte in alertes:
+        print(" -", alerte["titre"])
 
 
 if __name__ == "__main__":

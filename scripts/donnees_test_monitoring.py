@@ -22,6 +22,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from modules import db_mongo
+from modules.monitoring import get_alertes_collection
 from modules.journal_api import get_journal_collection, noter_requete
 from modules.jobs import (
     ANNULE,
@@ -93,7 +94,7 @@ def ajouter_calculs(jobs, racine):
     """
     Ajoute les faux calculs :
       - 4 analyses de cubes, la dernière avec beaucoup plus d'anomalies ;
-      - 1 test très long (25 minutes) ;
+      - 1 test très long (75 minutes) ;
       - 3 calculs en erreur et 1 calcul arrêté par l'utilisateur.
     """
     # Nombre de patches anormaux de chaque cube, du plus ancien au plus récent
@@ -113,7 +114,7 @@ def ajouter_calculs(jobs, racine):
 
     ajouter_calcul(
         jobs, racine / "long", TYPE_EVALUATION, TERMINE,
-        minutes=25, heures_passees=10,
+        minutes=75, heures_passees=10,
         parametres={"run_id": RUN_ID, "etape": "test"},
         resultat={"f1": 0.74, "auc": 0.93},
     )
@@ -154,6 +155,7 @@ def main():
     # On efface les données d'un essai précédent (base de test seulement)
     jobs.delete_many({})
     get_journal_collection().delete_many({})
+    get_alertes_collection().delete_many({})
 
     # Dossier temporaire pour les fichiers status.json
     racine = Path(tempfile.mkdtemp(prefix="monitoring_test_"))

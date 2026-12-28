@@ -70,9 +70,13 @@ Ces valeurs viennent du calcul du seuil (CSV val) et du test (CSV test). **Elles
 | Métrique | Définition | Interprétation |
 |---|---|---|
 | Requêtes | Nombre de requêtes des 24 dernières heures. | L'application lit l'état des calculs directement dans MongoDB : ce nombre reste faible. |
-| Erreurs internes | Codes 500 et plus. | L'API est en panne ou a un défaut. |
+| Pannes de l'API | Codes 500 et plus. | L'API est en panne ou a un défaut. |
 | Demandes refusées | Codes 400 à 499. | L'API fonctionne et refuse la demande (jeton, droits, calcul déjà en cours). Ce n'est pas une panne. |
 | Temps de réponse | Médiane et maximum, en millisecondes. | C'est le temps pour **répondre**, pas la durée d'un calcul (l'API répond avant la fin). Lister les cubes ou lire une image est normalement plus lent. |
+
+### Espace disque
+
+L'onglet « Espace disque » (page Reporting) indique la capacité, l'espace utilisé et l'espace libre du disque des datasets. Le détail, calculé à la demande et gardé une heure, donne la taille de chaque dataset (données d'origine et patches) et de chaque entraînement (dossier et fichiers MLflow). Il ne supprime rien, et la base MongoDB n'est pas comptée.
 
 ### Comportement du modèle
 
@@ -91,11 +95,13 @@ Les alertes sont des messages en haut de la page Reporting. Chacune se termine p
 |---|---|---|
 | L'API ne répond pas | La route `/health` ne répond pas. | Vérifier le container : `docker compose ps` puis `docker compose logs api`. |
 | Trop d'échecs | Plus de 2 échecs parmi les 10 derniers calculs finis. | Lire le journal du calcul en erreur et les journaux du worker ou de l'API. |
-| Calcul trop long | Un des 10 derniers calculs de l'API dure ou a duré plus de 20 minutes. | Vérifier la charge du serveur et `EVALUATION_NB_THREADS`. |
-| Erreurs de l'API | Plus de 5 % d'erreurs internes sur 24 heures, avec au moins 20 requêtes. | Lire `docker compose logs api`. |
+| Calcul trop long | Un des 10 derniers calculs de l'API dure ou a duré plus de 60 minutes. | Vérifier la charge du serveur et `EVALUATION_NB_THREADS`. |
+| Erreurs de l'API | Plus de 5 % de pannes (codes 500 et plus) sur 24 heures, avec au moins 20 requêtes. | Lire `docker compose logs api`. |
 | Taux d'anomalies inhabituel | Le dernier cube d'un modèle s'écarte de plus de 15 points de la médiane des précédents (3 au moins). | Comparer les cubes, regarder la carte et, s'il y a un masque, le F1. |
 
-Les seuils sont des **valeurs de départ**, choisies sans historique d'utilisation. Repères : un calcul mesuré dure de 4 à 12 minutes, d'où la limite de 20 minutes.
+Les seuils sont des **valeurs de départ**, choisies sans historique d'utilisation. Repères : un calcul mesuré dure de 4 à 12 minutes, mais certains peuvent prendre plusieurs dizaines de minutes selon la quantité de données, d'où la limite de 60 minutes.
+
+Chaque alerte indique la date du dernier cas et le détail des cas concernés. Elle disparaît 7 jours après ce cas (un calcul encore en cours reste signalé). Un administrateur peut la « Marquer comme lue » : elle est alors masquée pour tous les administrateurs (collection `alertes_lues`) et ne revient que si un nouveau cas se produit. L'alerte « L'API ne répond pas » ne peut pas être masquée.
 
 ## 4. Choix des outils et de l'affichage
 
@@ -118,7 +124,7 @@ Les alertes restent visibles en haut. Le reste est réparti en trois onglets : C
 | Alertes, en haut | Dois-je agir ? |
 | Échecs et durées | Les calculs aboutissent-ils en un temps raisonnable ? |
 | État et requêtes de l'API | Le service répond-il ? |
-| Dernières erreurs internes | Que s'est-il passé, et pour qui ? |
+| Dernières pannes et demandes refusées | Que s'est-il passé, et pour qui ? |
 | Temps de réponse | Est-il lent ? La médiane est peu sensible à une requête exceptionnelle. |
 | Taux d'anomalies et écart avec l'habitude | Le comportement du modèle change-t-il ? |
 | AUC et F1 | Que vaut le modèle ? |

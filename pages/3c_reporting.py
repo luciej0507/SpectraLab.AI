@@ -12,13 +12,14 @@ La page se rafraîchit toute seule.
 import pandas as pd
 import streamlit as st
 
-from modules import journal_securite, monitoring
+from modules import espace_disque, journal_securite, monitoring
 from modules.accueil_user import formater_date, formater_duree
 from modules.api_client import api_disponible
 from modules.comptes.auth import require_role
 from modules.config import MLFLOW_URL_PUBLIQUE
 from modules.journal_api import get_journal_collection
 from modules.jobs import TERMINE, get_jobs_collection
+from modules.monitoring import LIBELLES_ETATS, LIBELLES_TYPES
 from ui.apprentissage.etape4_lancement import tuile_mlflow
 from ui.apprentissage.styles import css_tuile_mlflow
 from ui.sidebar import SECTIONS_ADMIN, render_sidebar
@@ -56,23 +57,6 @@ LIBELLES_ROUTES = {
 # Choix du filtre des calculs qui affiche tous les types
 TOUS = "Tous"
 
-LIBELLES_TYPES = {
-    "patching": "Patching",
-    "entrainement": "Entraînement",
-    "evaluation": "Seuil ou test",
-    "inference_cube": "Analyse d'un cube",
-}
-
-LIBELLES_ETATS = {
-    "en attente": "En attente",
-    "en cours": "En cours",
-    "termine": "Terminé",
-    "erreur": "Erreur",
-    "annule": "Arrêté",
-    "interrompu": "Interrompu",
-}
-
-
 # ---------------------------------------------------------------------------
 # Petits outils d'affichage
 # ---------------------------------------------------------------------------
@@ -98,13 +82,33 @@ def tableau(lignes):
 # ---------------------------------------------------------------------------
 
 def section_alertes(alertes):
-    """Affiche les messages d'alerte, ou un message si tout va bien."""
+    """Affiche une carte par alerte, ou un message si tout va bien."""
     st.subheader("Alertes")
     if not alertes:
         st.success("Aucune alerte.", icon=":material/check_circle:")
         return
-    for message in alertes:
-        st.warning(message, icon=":material/warning:")
+
+    for alerte in alertes:
+        with st.container(border=True):
+            titre = alerte["titre"]
+            if alerte["date"] is not None:
+                titre += f" (dernier cas : {formater_date(alerte['date'])})"
+            st.warning(titre, icon=":material/warning:")
+
+            if alerte["lignes"]:
+                tableau(alerte["lignes"])
+            st.caption(f"À faire : {alerte['conseil']}")
+
+            # Une panne en cours (sans date) ne peut pas être marquée comme lue
+            if alerte["date"] is not None and st.button(
+                "Marquer comme lue", key=f"alerte_{alerte['cle']}"
+            ):
+                monitoring.marquer_lue(
+                    monitoring.get_alertes_collection(),
+                    alerte,
+                    st.session_state.get("username"),
+                )
+                st.rerun(scope="fragment")
 
 
 def section_calculs(calculs):
@@ -146,8 +150,31 @@ def section_calculs(calculs):
     ])
 
 
+# Explication en clair des codes de réponse de l'API
+MOTIFS = {
+    401: "Session expirée ou absente",
+    403: "Droits insuffisants",
+    404: "Élément introuvable",
+    405: "Action non autorisée à cette adresse",
+    409: "Impossible pour le moment (par exemple : calcul déjà en cours)",
+    422: "Demande incomplète ou incorrecte",
+}
+
+
+def motif(requete):
+    """Explique en clair pourquoi une requête a échoué."""
+    if requete["statut"] >= 500:
+        return "Problème interne de l'API"
+    if requete["route"] == "inconnue":
+        return "Adresse inexistante"
+    return MOTIFS.get(requete["statut"], "Demande refusée")
+
+
 def libelle_route(methode_et_route):
     """Renvoie le texte lisible d'une route, ou la route elle-même si elle est inconnue."""
+    # "inconnue" : l'adresse demandée n'existe pas dans l'API
+    if methode_et_route.endswith(" inconnue"):
+        return "Adresse inexistante"
     return LIBELLES_ROUTES.get(methode_et_route, methode_et_route)
 
 
@@ -167,13 +194,24 @@ def section_api(requetes, resume, api_repond, noms):
 
     colonnes = st.columns(4)
     colonnes[0].metric("Requêtes", resume["nombre"], border=True)
-    colonnes[1].metric("Erreurs internes (codes 5xx)", resume["erreurs"], border=True)
-    colonnes[2].metric("Demandes refusées (codes 4xx)", resume["refus"], border=True)
+    colonnes[1].metric("Pannes de l'API", resume["erreurs"], border=True)
+    colonnes[2].metric("Demandes refusées", resume["refus"], border=True)
     colonnes[3].metric(
         "Temps de réponse médian", f"{resume['latence_mediane_ms']:.0f} ms", border=True
     )
 
-    st.markdown("**Dernières erreurs internes**")
+    st.info(
+        "**Comment lire ces chiffres ?**\n"
+        "- **Panne** : l'API a rencontré un problème et n'a pas pu répondre. "
+        "À vérifier dans le journal (`docker compose logs api`).\n"
+        "- **Refus** : l'API fonctionne, mais n'a pas accepté la demande (session expirée, "
+        "droits insuffisants, élément introuvable...). En général, il n'y a rien à faire.\n"
+        "- **Temps de réponse médian** : la moitié des demandes ont reçu une réponse "
+        "plus vite que ce temps.",
+        icon=":material/help:",
+    )
+
+    st.markdown("**Dernières pannes et demandes refusées**")
     erreurs = monitoring.dernieres_erreurs(requetes)
     if erreurs:
         tableau([
@@ -184,19 +222,20 @@ def section_api(requetes, resume, api_repond, noms):
                 "Modèle": (
                     monitoring.nom_modele(noms, e["run_id"]) if e.get("run_id") else INCONNU
                 ),
-                "Code": e["statut"],
+                "Nature": "Panne" if e["statut"] >= 500 else "Refus",
+                "Motif": motif(e),
             }
             for e in erreurs
         ])
     else:
-        st.success("Aucune erreur interne sur la période.", icon=":material/check_circle:")
+        st.success("Aucune panne ni demande refusée sur la période.", icon=":material/check_circle:")
 
     st.markdown("**Détail par action**")
     tableau([
         {
             "Action": libelle_route(r["route"]),
             "Requêtes": r["nombre"],
-            "Erreurs": r["erreurs"],
+            "Pannes": r["erreurs"],
             "Refus": r["refus"],
             "Médiane (ms)": f"{r['latence_mediane_ms']:.0f}",
             "Maximum (ms)": r["latence_max_ms"],
@@ -297,8 +336,9 @@ def section_securite():
         {
             "Date": formater_date(e["date"]),
             "Événement": journal_securite.EVENEMENTS.get(e["evenement"], e["evenement"]),
-            "Auteur": e.get("auteur") or INCONNU,
-            "Compte concerné": e.get("cible") or INCONNU,
+            "Fait par": e.get("auteur") or INCONNU,
+            # Case vide si l'action ne concerne pas un autre compte (une connexion)
+            "Compte concerné": e.get("cible") or "",
         }
         for e in evenements
     ])
@@ -311,6 +351,86 @@ def section_securite():
 # ---------------------------------------------------------------------------
 # Page
 # ---------------------------------------------------------------------------
+
+# Le détail est gardé une heure : parcourir tous les fichiers peut être long
+@st.cache_data(ttl=3600, show_spinner="Calcul de l'espace utilisé...")
+def analyser_espace():
+    """Renvoie le détail de l'espace occupé par les datasets et les modèles."""
+    return espace_disque.analyser_espace(get_jobs_collection())
+
+
+def demander_detail_espace():
+    """Retient que l'administrateur veut voir le détail de l'espace disque."""
+    st.session_state["voir_espace"] = True
+
+
+def section_espace():
+    """Place libre sur le serveur, puis détail par dataset et par modèle."""
+    st.subheader("Espace disque")
+    disque = espace_disque.lire_disque()
+    if disque is None:
+        st.warning("Le dossier des datasets est inaccessible.", icon=":material/warning:")
+        return
+
+    taille = espace_disque.formater_taille
+    colonnes = st.columns(3)
+    colonnes[0].metric("Capacité totale", taille(disque["total"]), border=True)
+    colonnes[1].metric("Utilisé", taille(disque["utilise"]), border=True)
+    colonnes[2].metric("Libre", taille(disque["libre"]), border=True)
+    # Une partie du disque peut être réservée au système : on calcule la part
+    # utilisée sur l'espace réellement utilisable
+    part = disque["utilise"] / (disque["utilise"] + disque["libre"])
+    st.progress(part, text=f"{part * 100:.0f} % du disque utilisé")
+
+    # Le détail n'est calculé que si l'administrateur le demande
+    if not st.session_state.get("voir_espace"):
+        st.button("Calculer le détail", on_click=demander_detail_espace)
+        return
+
+    if st.button("Actualiser le détail", icon=":material/refresh:"):
+        analyser_espace.clear()
+    detail = analyser_espace()
+    st.caption("Détail gardé pendant une heure. Du plus gros au plus petit.")
+
+    st.markdown("**Datasets**")
+    if detail["datasets"]:
+        tableau([
+            {
+                "Dataset": d["nom"],
+                "Données d'origine": taille(d["origine"]),
+                "Patches": taille(d["patches"]),
+                "Total": taille(d["total"]),
+            }
+            for d in detail["datasets"]
+        ])
+    else:
+        st.info("Aucun dataset.")
+
+    st.markdown("**Modèles**")
+    if detail["modeles"]:
+        tableau([
+            {
+                "Date": m["date"],
+                "Modèle": m["modele"],
+                "Dataset": m["dataset"],
+                "Lancé par": m["utilisateur"],
+                "Taille": taille(m["total"]),
+            }
+            for m in detail["modeles"]
+        ])
+    else:
+        st.info("Aucun modèle.")
+
+    st.caption(
+        "Autres fichiers des entraînements (base MLflow, seuils et tests, cubes analysés) : "
+        f"{taille(detail['reste_entrainements'])}."
+    )
+    if detail["autres"] is not None:
+        st.caption(
+            "Autres fichiers du disque (hors application, par exemple d'autres personnes) : "
+            f"{taille(detail['autres'])}."
+        )
+
 
 @st.fragment(run_every=INTERVALLE_RAFRAICHISSEMENT)
 def tableau_de_bord():
@@ -328,10 +448,13 @@ def tableau_de_bord():
     noms = monitoring.noms_modeles(jobs)
     api_repond = api_disponible()
 
-    section_alertes(monitoring.calculer_alertes(calculs, resume, analyses, api_repond))
+    alertes = monitoring.calculer_alertes(calculs, resume, analyses, api_repond, noms)
+    section_alertes(
+        monitoring.alertes_non_lues(alertes, monitoring.get_alertes_collection())
+    )
 
-    onglet_calculs, onglet_api, onglet_modeles, onglet_securite = st.tabs(
-        ["Calculs", "API", "Modèles", "Sécurité"]
+    onglet_calculs, onglet_api, onglet_modeles, onglet_securite, onglet_espace = st.tabs(
+        ["Calculs", "API", "Modèles", "Sécurité", "Espace disque"]
     )
     with onglet_calculs:
         section_calculs(calculs)
@@ -342,6 +465,8 @@ def tableau_de_bord():
         section_evaluations(evaluations, noms)
     with onglet_securite:
         section_securite()
+    with onglet_espace:
+        section_espace()
 
 
 configurer_page("Espace Admin")
