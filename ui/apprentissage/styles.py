@@ -272,3 +272,20 @@ div[class*="st-key-gpu-choisie-"] {
 }
 </style>
 """
+
+def css_infobulles():
+    """Construit le CSS qui rapproche l'infobulle du nom du champ.
+
+    Par défaut, Streamlit place l'icône "?" tout à droite. Son cadre prend
+    toute la place libre : on lui demande de ne prendre que sa largeur.
+    Ce CSS dépend de la structure HTML de Streamlit : à vérifier après une
+    mise à jour de Streamlit.
+    """
+    return """
+<style>
+[data-testid="stWidgetLabel"] > div:has([data-testid="stTooltipIcon"]) {
+    flex: 0 0 auto;
+    margin-left: 0.35rem;
+}
+</style>
+"""
