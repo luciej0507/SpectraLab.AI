@@ -289,3 +289,41 @@ def css_infobulles():
 }
 </style>
 """
+
+
+def css_encadre_etat():
+    """Construit le CSS du grand encadré d'état de l'entraînement.
+
+    La couleur est donnée par la variable --c. La roue est un cercle dont un
+    quart est transparent, que l'animation fait tourner en boucle.
+    """
+    return """
+<style>
+.encadre-etat {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1.5rem;
+    border: 2px solid var(--c);
+    border-radius: 0.75rem;
+    color: var(--c);
+    font-size: 1.35rem;
+    font-weight: 700;
+}
+.roue-etat {
+    width: 1.4rem;
+    height: 1.4rem;
+    border: 0.22rem solid var(--c);
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: tourner 1s linear infinite;
+}
+@keyframes tourner {
+    to { transform: rotate(360deg); }
+}
+/* Animations réduites demandées sur l'ordinateur : la roue reste immobile */
+@media (prefers-reduced-motion: reduce) {
+    .roue-etat { animation: none; }
+}
+</style>
+"""

@@ -58,7 +58,6 @@ def main():
 
     # Rappel du dataset, juste sous la frise
     bandeau_dataset(run)
-    st.divider()
 
     # Message laissé par l'action précédente (affiché une seule fois)
     message = st.session_state.pop(etat.MESSAGE, None)

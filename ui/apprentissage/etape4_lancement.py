@@ -45,6 +45,7 @@ from ui.apprentissage.styles import (
     TEINTES,
     css_cartes_gpu,
     css_cartes_recapitulatif,
+    css_encadre_etat,
     css_tuile_mlflow,
 )
 
@@ -79,13 +80,23 @@ ETATS_GPU = [
     (101, "Chargé", "#b30d27", "#c8102e"),
 ]
 
-# Texte et couleur du badge pour chaque état de l'entraînement
+# Texte et couleur du badge pour chaque état (utilisé par la page Accueil)
 LIBELLES_ETAT = {
     "demarrage": ("Démarrage", "orange"),
     "en_cours": ("En cours", "blue"),
     "termine": ("Terminé", "green"),
     "arrete": ("Arrêté", "gray"),
     "erreur": ("Erreur", "red"),
+}
+
+# Texte et couleur du grand encadré de l'étape 4 pour chaque état
+# (couleurs assez foncées pour rester lisibles sur fond blanc)
+ENCADRES_ETAT = {
+    "demarrage": ("Démarrage de l'entraînement", "#a8510a"),
+    "en_cours": ("Entraînement en cours", "#1a5fc4"),
+    "termine": ("Entraînement terminé", "#1a7a45"),
+    "arrete": ("Entraînement arrêté", "#6b6b6b"),
+    "erreur": ("Entraînement en erreur", "#b30d27"),
 }
 
 
@@ -448,16 +459,35 @@ def tuile_mlflow(url):
     st.markdown(html, unsafe_allow_html=True)
 
 
+def html_encadre_etat(libelle, couleur, avec_roue):
+    """Construit le HTML de l'encadré d'état, avec ou sans la roue qui tourne."""
+    roue = ""
+    if avec_roue:
+        # aria-hidden : la roue est décorative, le texte donne déjà l'information
+        roue = '<span class="roue-etat" aria-hidden="true"></span>'
+    return f'<div class="encadre-etat" style="--c:{couleur}">{roue}{libelle}</div>'
+
+
 def entete(run, etat_run):
-    """Ligne d'en-tête : badge d'état à gauche, bouton "Configuration" à droite."""
-    libelle, couleur = LIBELLES_ETAT[etat_run]
+    """Ligne d'en-tête : encadré d'état à gauche, bouton "Configuration" à droite."""
+    libelle, couleur = ENCADRES_ETAT[etat_run]
     # Tant que le worker n'a pas démarré le job, l'état affiché est "En attente"
     if run["en_attente"]:
-        libelle, couleur = "En attente", "orange"
+        libelle, couleur = "Entraînement en attente", "#a8510a"
+
+    # La roue ne tourne que si le calcul avance vraiment : entraînement
+    # démarré et service de calcul en marche
+    avec_roue = (
+        etat_run in ETATS_ACTIFS
+        and not run["en_attente"]
+        and service_calcul_actif()
+    )
 
     gauche, droite = st.columns([4, 1], vertical_alignment="center")
     with gauche:
-        st.badge(libelle, color=couleur)
+        st.markdown(
+            html_encadre_etat(libelle, couleur, avec_roue), unsafe_allow_html=True
+        )
         st.caption("L'entraînement continue de tourner même si vous quittez l'application.")
     with droite:
         # Le récapitulatif de la configuration s'ouvre au clic, sans prendre de place
@@ -619,6 +649,7 @@ def etape_lancement():
     # Style de la tuile MLflow et des cartes GPU
     st.markdown(css_tuile_mlflow(), unsafe_allow_html=True)
     st.markdown(css_cartes_gpu(), unsafe_allow_html=True)
+    st.markdown(css_encadre_etat(), unsafe_allow_html=True)
 
     # Un entraînement existe déjà (en cours ou terminé) : on affiche son suivi
     run = lire_run_en_cours(st.session_state.get("username"))
