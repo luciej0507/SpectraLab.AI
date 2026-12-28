@@ -200,6 +200,12 @@ def etape_parametrage():
     st.markdown(css_blocs_parametrage(), unsafe_allow_html=True)
     # Infobulles placées à côté des mots
     st.markdown(css_infobulles(), unsafe_allow_html=True)
+    # Contexte : d'où viennent les modèles proposés
+    st.info(
+        "Les modèles proposés viennent d'Anomalib, une bibliothèque spécialisée "
+        "dans la détection d'anomalies. Cette première version en propose un seul, "
+        "FastFlow. D'autres seront ajoutés par la suite."
+    )
     st.caption(
         "Choisissez les paramètres de l'entraînement, puis validez la configuration."
     )

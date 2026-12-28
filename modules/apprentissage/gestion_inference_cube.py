@@ -22,11 +22,12 @@ Deux sources d'information, réunies par lire_inference_cube :
 Ce module n'importe jamais Streamlit.
 """
 
+import json
 import re
 from pathlib import Path
 
 from modules import api_client
-from modules.accueil_user import formater_duree
+from modules.accueil_user import formater_date, formater_duree
 from modules.apprentissage.gestion_entrainement import lire_json
 from modules.jobs import (
     ANNULE,
@@ -353,7 +354,8 @@ def legende_carte(avec_masque: bool, metriques: dict = None) -> list:
     else:
         legende = [("remplissage", "Zone anormale", "(bleu : zone déclarée anormale par le modèle)")]
     legende.append(("hachures", "Zone non analysée", "(hachures grises : bord que les patches ne couvrent pas)"))
-    legende.append(("rien", "Zone normale", "(aucune marque : zone analysée et déclarée normale)"))
+    # Avec un masque, les patches sans marque sont les "vrais négatifs" (vn)
+    legende.append(("rien", "Zone normale", "(aucune marque : zone analysée et déclarée normale)" + nombre("vn")))
     return legende
 
 
@@ -370,3 +372,51 @@ def description_carte(nom_cube: str, resultat: dict) -> str:
 def nom_fichier_carte(nom_cube: str) -> str:
     """Renvoie un nom de fichier sûr pour le téléchargement de la carte (sans parenthèses ni espaces)."""
     return "carte_" + re.sub(r"[^\w.\-]", "_", nom_cube) + ".png"
+
+
+# ---------------------------------------------------------------------------
+# Téléchargement des résultats
+# ---------------------------------------------------------------------------
+
+def lire_scores_csv(dossier):
+    """
+    Renvoie le contenu de scores.csv (un score par patch), ou None si le
+    fichier est introuvable.
+    """
+    if dossier is None:
+        return None
+    try:
+        return (Path(dossier) / "scores.csv").read_bytes()
+    except OSError:
+        return None
+
+
+def resume_json(modele: dict, reussite: dict, resultat: dict) -> str:
+    """
+    Renvoie le résumé d'une analyse au format JSON : le modèle, le cube, les
+    chiffres et les métriques (null si le cube n'avait pas de masque).
+    """
+    resume = {
+        "modele": modele["modele"],
+        "run_mlflow": modele["run_id"],
+        "format_patches": modele["format_patches"],
+        "dataset": nom_dataset(reussite.get("dataset")),
+        "split": reussite["split"],
+        "cube": reussite["nom_cube"],
+        "date_calcul": formater_date(reussite["termine_le"]),
+        "seuil": resultat["seuil"],
+        "nb_patches": resultat["nb_patches"],
+        "nb_patches_anormaux": resultat["nb_anormaux_predits"],
+        "hauteur": resultat["hauteur"],
+        "largeur": resultat["largeur"],
+        "pixels_non_analyses": resultat["pixels_non_couverts"],
+        "duree_secondes": resultat["duree_secondes"],
+        "metriques": resultat.get("metriques"),
+    }
+    # ensure_ascii=False garde les accents, indent=2 rend le fichier lisible
+    return json.dumps(resume, ensure_ascii=False, indent=2)
+
+
+def nom_fichier_resultat(prefixe: str, nom_cube: str, extension: str) -> str:
+    """Renvoie un nom de fichier sûr, par exemple "scores_Avoine1.csv"."""
+    return prefixe + "_" + re.sub(r"[^\w.\-]", "_", nom_cube) + "." + extension

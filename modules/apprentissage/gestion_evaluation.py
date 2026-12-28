@@ -354,18 +354,11 @@ def lister_modeles(utilisateur, limite: int = 50) -> list:
 def libelle_modele(modele: dict) -> str:
     """
     Renvoie le texte d'un modèle dans la liste de choix, par exemple
-    "02/12/2026 10:32 | Fastflow | avoine | w1_h100_sl1_sc80 | 40 %".
+    "02/12/2026 10:32 | Fastflow | avoine". Les autres informations sont
+    affichées sous la liste.
     """
-    morceaux = [
-        formater_date(modele["date"]),
-        modele["modele"],
-        modele["dataset"],
-        modele["format_patches"],
-    ]
-    if modele["fraction_csv"] is not None:
-        morceaux.append(f"{modele['fraction_csv']} %")
-
-    texte = " | ".join(morceaux)
+    date = formater_date(modele["date"])
+    texte = f"{date} | {modele['modele']} | {modele['dataset']}"
     if not modele["termine"]:
         texte += " (arrêté)"
     return texte

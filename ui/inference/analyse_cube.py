@@ -37,37 +37,40 @@ from modules.apprentissage.gestion_inference_cube import (
     lire_carte,
     lire_derniere_reussite_cube,
     lire_inference_cube,
+    lire_scores_csv,
     lister_cubes_disponibles,
     nom_dataset,
     nom_fichier_carte,
+    nom_fichier_resultat,
+    resume_json,
     un_calcul_tourne,
 )
+from modules.apprentissage.image_legende import carte_avec_legende
 from modules.jobs import get_jobs_collection
 from ui.inference.suivi_calcul import (
     INTERVALLE_SUIVI,
     LIBELLES_ETAT,
-    afficher_matrice,
+    STYLE_TUILES,
     barre_progression,
     messages_etat,
 )
 
-TITRE = "Analyse d'un cube"
-
-EXPLICATION = (
-    "Le modèle est appliqué à tous les patches d'un cube, puis les zones "
-    "déclarées anormales sont superposées à la photo RGB du cube."
-)
-
-
 def texte_note(format_patches):
-    """Renvoie la note qui prévient l'utilisateur de ce que fait l'analyse (le format vient du modèle choisi)."""
-    return f"""
-**À savoir avant de lancer l'analyse**
+    """Renvoie le texte de l'encadré : le principe de l'analyse, puis ce qu'il faut savoir.
 
-Le cube sera découpé en patches, de la même taille que ceux utilisés pour entraîner le modèle (ici : {decrire_format(format_patches)}).
-- Un patch est déclaré anormal si son score atteint le seuil du modèle (carte 1).
-- Les colonnes qui ne forment pas un patch complet sur le bord droit du cube ne sont pas analysées : elles sont hachurées sur la carte.
-- Le calcul peut durer plusieurs minutes, selon le format de patches.
+    Le format des patches vient du modèle choisi.
+    """
+    return f"""
+**Principe**
+
+Le modèle examine le cube patch par patch, puis les zones jugées anormales sont mises en évidence sur la photo RGB.
+
+**À savoir**
+
+- Les patches ont la même taille qu'à l'entraînement (ici : {decrire_format(format_patches)}).
+- Un patch est anormal si son score atteint le seuil, calculé dans l'onglet « Évaluation du modèle ».
+- Sur le bord droit, les colonnes qui ne forment pas un patch complet ne sont pas analysées (hachurées sur la carte).
+- Le calcul peut durer plusieurs minutes.
 """
 
 
@@ -136,11 +139,15 @@ def choisir_cube(run_id, utilisateur):
     colonnes = st.columns(2)
     par_nom = {element["dataset"]: element for element in datasets}
     dataset = colonnes[0].selectbox(
-        "Dataset",
+        "Datasets disponibles",
         list(par_nom),
-        format_func=lambda nom: nom + (" (dataset du modèle)" if par_nom[nom]["modele"] else ""),
+        format_func=lambda nom: nom + (" (utilisé pour l'entraînement)" if par_nom[nom]["modele"] else ""),
         key=f"inf_cube_dataset_{run_id}",
     )
+
+    # Étiquette de couleur quand c'est le dataset d'entraînement du modèle
+    if par_nom[dataset]["modele"]:
+        colonnes[0].badge("Dataset utilisé pour entraîner ce modèle", color="blue")
 
     cubes = par_nom[dataset]["cubes"]
     if not cubes:
@@ -173,7 +180,7 @@ def raison_de_blocage(modele):
     if not gere:
         return raison
     if lire_derniere_reussite(modele["run_id"], ETAPE_SEUIL) is None:
-        return "Calculez d'abord le seuil (carte 1) pour pouvoir analyser un cube."
+        return "Calculez d'abord le seuil (onglet « Évaluation du modèle ») pour pouvoir analyser un cube."
     if un_calcul_tourne(get_jobs_collection()):
         return "Un calcul (seuil, test ou cube) est en cours sur le serveur : attendez sa fin."
     return None
@@ -184,7 +191,10 @@ def boutons(modele, utilisateur, evaluation, actif):
     run_id = modele["run_id"]
 
     if actif:
-        st.caption(f"Analyse en cours : {evaluation['nom_cube']} (dataset {nom_dataset(evaluation['dataset'])}).")
+        st.caption(texte_brut(
+            f"Analyse en cours : {evaluation['nom_cube']} "
+            f"(dataset {nom_dataset(evaluation['dataset'])})."
+        ))
         # Une fois l'arrêt demandé, le bouton n'a plus lieu d'être
         if not evaluation["arret_demande"]:
             if st.button("Arrêter le calcul", key=f"inf_cube_arret_{run_id}"):
@@ -245,12 +255,21 @@ def afficher_carte(run_id, utilisateur, reussite, resultat):
         st.caption(f"Carte indisponible : {erreur}")
         return
 
+    # Image à télécharger : quelques informations, la carte puis la légende
+    titres = [
+        f"Cube : {reussite['nom_cube']} (split {reussite['split']})",
+        f"Dataset : {nom_dataset(reussite.get('dataset'))}",
+        f"Seuil : {resultat['seuil']:.4f} | Calculé le {formater_date(reussite['termine_le'])}",
+    ]
+    legende = legende_carte(resultat["avec_masque"], resultat.get("metriques"))
+    image_complete = carte_avec_legende(image, titres, legende)
+
     gauche, droite = st.columns([2, 1], gap="large")
     with gauche:
         st.image(image, caption=description_carte(reussite["nom_cube"], resultat), width="stretch")
         st.download_button(
-            "Télécharger la carte (PNG)",
-            data=image,
+            "Télécharger la carte et sa légende (PNG)",
+            data=image_complete,
             file_name=nom_fichier_carte(reussite["nom_cube"]),
             mime="image/png",
             key=f"inf_cube_telechargement_{run_id}",
@@ -259,43 +278,98 @@ def afficher_carte(run_id, utilisateur, reussite, resultat):
         afficher_legende(resultat)
 
 
-def afficher_resultat(run_id, utilisateur, reussite):
+def texte_brut(texte):
+    """Empêche Streamlit de prendre les "_" d'un nom de fichier pour de l'italique."""
+    return texte.replace("_", "\\_")
+
+
+def boutons_telechargement(modele, reussite, resultat):
+    """Affiche les boutons pour télécharger les scores (CSV) et le résumé (JSON)."""
+    run_id = modele["run_id"]
+    nom_cube = reussite["nom_cube"]
+    gauche, droite = st.columns(2)
+
+    scores = lire_scores_csv(reussite["dossier"])
+    if scores is None:
+        gauche.caption("Le fichier des scores est introuvable.")
+    else:
+        # on_click="ignore" : la page n'est pas rechargée au téléchargement
+        gauche.download_button(
+            "Télécharger les scores (CSV)",
+            data=scores,
+            file_name=nom_fichier_resultat("scores", nom_cube, "csv"),
+            mime="text/csv",
+            key=f"inf_cube_scores_{run_id}",
+            on_click="ignore",
+            width="stretch",
+        )
+
+    droite.download_button(
+        "Télécharger le résumé (JSON)",
+        data=resume_json(modele, reussite, resultat),
+        file_name=nom_fichier_resultat("resume", nom_cube, "json"),
+        mime="application/json",
+        key=f"inf_cube_resume_{run_id}",
+        on_click="ignore",
+        width="stretch",
+    )
+
+
+def afficher_resultat(modele, utilisateur, reussite):
     """Affiche les chiffres et la carte du dernier calcul réussi, avec sa date."""
     if reussite is None:
         st.caption("Aucun résultat pour le moment.")
         return
 
+    run_id = modele["run_id"]
     st.markdown("**Dernier résultat**")
     dataset = f"dataset {nom_dataset(reussite['dataset'])}, " if reussite.get("dataset") else ""
-    st.caption(
+    st.caption(texte_brut(
         f"Cube {reussite['nom_cube']} ({dataset}split {reussite['split']}), "
         f"calculé le {formater_date(reussite['termine_le'])}"
-    )
+    ))
 
     resultat = reussite["statut"].get("resultat")
     if not resultat:
         st.caption("Le résultat de ce calcul n'est pas lisible.")
         return
 
-    # Un bandeau de chiffres clés (patches analysés, déclarés anormaux, durée)
-    lignes = lignes_resultat_cube(resultat)
-    colonnes = st.columns(3)
-    for colonne, (nom, valeur) in zip(colonnes, (lignes[0], lignes[1], lignes[5])):
-        colonne.metric(nom, valeur, border=True)
-    # Sous les tuiles, seulement les chiffres qu'elles ne montrent pas
-    st.markdown("  \n".join(f":gray[{nom}] : **{valeur}**" for nom, valeur in lignes[2:5]))
+    # Première ligne de cases : seuil, patches analysés, anormaux et durée
+    lignes = dict(lignes_resultat_cube(resultat))
+    tuiles = [
+        ("Seuil", "tuile-seuil-cube"),
+        ("Patches analysés", None),
+        ("Patches déclarés anormaux", None),
+        ("Durée du calcul", "tuile-duree-cube"),
+    ]
+    st.markdown(STYLE_TUILES, unsafe_allow_html=True)
+    for colonne, (nom, cle) in zip(st.columns(4), tuiles):
+        # La clé du conteneur donne la classe CSS des cases en couleur
+        with colonne.container(key=cle):
+            st.metric(nom, lignes[nom], border=True)
+
+    # Sous les cases, les informations sur le cube. Deux espaces + retour = saut de ligne
+    st.markdown("  \n".join(
+        f":gray[{nom}] : **{lignes[nom]}**"
+        for nom in ("Taille du cube", "Pixels non analysés")
+    ))
 
     # Les métriques existent seulement si le cube avait un masque annoté
     metriques = lignes_metriques_cube(resultat)
     if metriques:
-        st.markdown("**Métriques sur les patches** (comparés au masque annoté)")
-        st.markdown("  \n".join(f":gray[{nom}] : **{valeur}**" for nom, valeur in metriques))
-        afficher_matrice(resultat["metriques"])
+        st.markdown("**Qualité de la détection sur ce cube**")
+        st.caption(
+            "Mesurée en comparant, patch par patch, la réponse du modèle aux "
+            "anomalies réellement présentes sur le cube."
+        )
+        for colonne, (nom, valeur) in zip(st.columns(len(metriques)), metriques):
+            colonne.metric(nom, valeur, border=True)
     elif resultat["avec_masque"]:
         st.caption("Les métriques ne sont pas calculées : le masque ne contient qu'une seule sorte de patch.")
     else:
         st.caption("Ce cube n'a pas de masque annoté : pas de métriques.")
 
+    boutons_telechargement(modele, reussite, resultat)
     afficher_carte(run_id, utilisateur, reussite, resultat)
 
 
@@ -320,8 +394,6 @@ def contenu_carte(modele, etait_actif):
     if etait_actif and not actif:
         st.rerun()
 
-    st.markdown(f"**{TITRE}**")
-    st.caption(EXPLICATION)
     st.info(texte_note(modele["format_patches"]))
 
     boutons(modele, utilisateur, evaluation, actif)
@@ -334,7 +406,7 @@ def contenu_carte(modele, etait_actif):
             barre_progression(evaluation["statut"])
 
     # Le dernier bon résultat reste affiché même si un nouveau calcul échoue
-    afficher_resultat(run_id, utilisateur, lire_derniere_reussite_cube(run_id))
+    afficher_resultat(modele, utilisateur, lire_derniere_reussite_cube(run_id))
 
     if evaluation is not None:
         with st.expander("Journal"):

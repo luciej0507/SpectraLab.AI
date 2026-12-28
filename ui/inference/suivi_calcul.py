@@ -13,7 +13,7 @@ journal. Tant qu'un calcul est actif, la carte se rafraîchit toute seule.
 
 import streamlit as st
 
-from modules.accueil_user import formater_date
+from modules.accueil_user import formater_date, formater_duree
 from modules.api_client import ErreurApi, lire_figure
 from modules.apprentissage.etape_lancement_suivi import url_mlflow
 from modules.apprentissage.etape_parametrage import FRACTIONS
@@ -48,7 +48,7 @@ LIBELLES_ETAT = {
 # Textes propres à chaque étape
 TITRES = {
     ETAPE_SEUIL: "1. Calcul du seuil",
-    ETAPE_TEST: "2. Test sur le dataset test",
+    ETAPE_TEST: "2. Calcul des métriques sur le dataset test",
 }
 EXPLICATIONS = {
     ETAPE_SEUIL: (
@@ -79,6 +79,26 @@ BOUTONS = {
 # Choix du modèle
 # ---------------------------------------------------------------------------
 
+def afficher_details_modele(modele):
+    """Affiche les informations du modèle choisi, une par ligne."""
+    lignes = [
+        ("Modèle", modele["modele"]),
+        ("Dataset", modele["dataset"]),
+        ("Format de patches", modele["format_patches"]),
+    ]
+    if modele["fraction_csv"] is not None:
+        lignes.append(("Fraction du CSV d'entraînement", f"{modele['fraction_csv']} %"))
+    lignes.append(
+        ("Entraînement", "terminé" if modele["termine"] else "arrêté avant la fin")
+    )
+
+    with st.container(border=True):
+        # Deux espaces + retour = saut de ligne
+        st.markdown(
+            "  \n".join(f":gray[{nom}] : **{valeur}**" for nom, valeur in lignes)
+        )
+
+
 def choisir_modele():
     """
     Affiche la liste des modèles de l'utilisateur et renvoie le modèle choisi
@@ -96,12 +116,13 @@ def choisir_modele():
     # à partir de l'identifiant
     par_id = {modele["run_id"]: modele for modele in modeles}
     run_id = st.selectbox(
-        "Modèle à évaluer",
+        "Choisissez un modèle entraîné",
         list(par_id),
         format_func=lambda identifiant: libelle_modele(par_id[identifiant]),
         key="inf_modele",
     )
     modele = par_id[run_id]
+    afficher_details_modele(modele)
 
     # Lien vers le run dans MLflow (les chiffres et les figures y sont enregistrés)
     st.link_button(
@@ -171,12 +192,37 @@ def afficher_figure(run_id, etape, reussite):
     )
 
 
+# Chiffres des tuiles un peu plus petits, avec retour à la ligne si besoin :
+# sans cela, la durée du calcul est coupée ("12 mi...")
+STYLE_TUILES = """
+<style>
+[data-testid="stMetricValue"] {
+    font-size: 1.5rem;
+}
+[data-testid="stMetricValue"] * {
+    white-space: normal;
+}
+/* Seuil (bleu) et durée (violet) mis en évidence. Le nom reste écrit dans
+   la case : la couleur n'est pas la seule information. */
+div[class*="st-key-tuile-seuil"] [data-testid="stMetric"] {
+    border: 2px solid #1a5fc4;
+    background-color: rgba(26, 95, 196, 0.08);
+}
+div[class*="st-key-tuile-duree"] [data-testid="stMetric"] {
+    border: 2px solid #7440c0;
+    background-color: rgba(116, 64, 192, 0.08);
+}
+</style>
+"""
+
+
 def afficher_chiffres(etape, reussite):
     """
     Affiche les chiffres du dernier calcul réussi, avec sa date.
 
-    Seuil : la liste des chiffres. Test : cinq tuiles (une par métrique), puis le seuil
-    et le nombre de patches sur une ligne : chaque chiffre n'est écrit qu'une fois.
+    Des tuiles (une par chiffre, dont la durée du calcul), puis le nombre de
+    patches en dessous. Pour le test, on rappelle aussi le seuil utilisé :
+    chaque chiffre n'est écrit qu'une fois.
     """
     if reussite is None:
         st.caption("Aucun résultat pour le moment.")
@@ -194,17 +240,37 @@ def afficher_chiffres(etape, reussite):
         )
 
     lignes = dict(lignes_resultat(etape, resultat))
-    if etape == ETAPE_SEUIL:
-        st.markdown("  \n".join(f":gray[{nom}] : **{valeur}**" for nom, valeur in lignes.items()))
+    if not lignes:
         return
 
-    # Test : tuiles des métriques, deux par ligne
-    metriques = [(nom, valeur) for nom, valeur in lignes.items() if nom not in ("Seuil", "Patches évalués")]
-    for debut in range(0, len(metriques), 2):
-        for colonne, (nom, valeur) in zip(st.columns(2), metriques[debut:debut + 2]):
-            colonne.metric(nom, valeur, border=True)
-    if lignes:
-        st.markdown(f"Seuil : **{lignes['Seuil']}**  \nPatches évalués : **{lignes['Patches évalués']}**")
+    # Ces informations sont écrites sous les tuiles. Pour le calcul du seuil,
+    # le seuil est le résultat principal : il reste dans une tuile.
+    sous_les_tuiles = ["Patches évalués"]
+    if etape == ETAPE_TEST:
+        sous_les_tuiles = ["Seuil", "Patches évalués"]
+
+    tuiles = [(nom, valeur) for nom, valeur in lignes.items() if nom not in sous_les_tuiles]
+
+    # Durée entre le démarrage et la fin du calcul (sans le temps d'attente)
+    if reussite["demarre_le"] and reussite["termine_le"]:
+        duree = reussite["termine_le"] - reussite["demarre_le"]
+        tuiles.append(("Durée du calcul", formater_duree(duree.total_seconds())))
+
+    # Deux tuiles par ligne
+    st.markdown(STYLE_TUILES, unsafe_allow_html=True)
+    for debut in range(0, len(tuiles), 2):
+        for colonne, (nom, valeur) in zip(st.columns(2), tuiles[debut:debut + 2]):
+            # La clé du conteneur donne la classe CSS des cases en couleur
+            cle = None
+            if nom == "Seuil":
+                cle = "tuile-seuil"
+            elif nom == "Durée du calcul":
+                cle = f"tuile-duree-{etape}"
+            with colonne.container(key=cle):
+                st.metric(nom, valeur, border=True)
+
+    # Deux espaces + retour = saut de ligne
+    st.markdown("  \n".join(f"{nom} : **{lignes[nom]}**" for nom in sous_les_tuiles))
 
 
 def afficher_matrice(resultat):
