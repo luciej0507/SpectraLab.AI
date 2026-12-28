@@ -34,6 +34,8 @@ from modules.apprentissage.gestion_entrainement import (
     lire_run_en_cours,
     oublier_run,
 )
+from modules.datasets.chemins import DATASETS_PATH
+from modules.datasets.exploration_dataset import chemin_relatif
 from ui.apprentissage import etat
 from ui.apprentissage.alerte_service import (
     afficher_alerte_service_arrete,
@@ -107,8 +109,11 @@ def bloc_recapitulatif(titre, teinte, lignes):
         )
 
 
-def section_recapitulatif(config):
-    """Rappelle la configuration validée à l'étape 3, dans un seul cadre à deux colonnes."""
+def section_recapitulatif(config, dataset):
+    """Rappelle le dataset et la configuration validée à l'étape 3.
+
+    Le tout tient dans un seul cadre : le dataset en haut, puis deux colonnes.
+    """
     st.markdown("**Récapitulatif de la configuration**")
     st.markdown(css_cartes_recapitulatif(), unsafe_allow_html=True)
 
@@ -116,6 +121,9 @@ def section_recapitulatif(config):
     # Colonne de gauche : blocs 1 et 2. Colonne de droite : blocs 3 et 4.
     # Les deux colonnes ont ainsi à peu près la même hauteur.
     with st.container(border=True):
+        # Le dataset sur toute la largeur, car son nom peut être long
+        if dataset is not None:
+            st.markdown(f":gray[Dataset] : **{chemin_relatif(DATASETS_PATH, dataset)}**")
         gauche, droite = st.columns(2)
         for colonne, lot in ((gauche, blocs[:2]), (droite, blocs[2:])):
             with colonne:
@@ -367,8 +375,11 @@ def section_relance():
             st.rerun()
         return
 
+    # Le dataset choisi peut être différent de celui de l'entraînement précédent
+    nom_dataset = chemin_relatif(DATASETS_PATH, st.session_state[etat.DATASET])
     st.caption(
-        "L'entraînement sera lancé avec la configuration validée à l'étape 3."
+        "L'entraînement sera lancé avec la configuration validée à l'étape 3, "
+        f"sur le dataset **{nom_dataset}**."
     )
     # Choix du GPU (le fragment le range dans la session), puis bouton de lancement
     section_serveur()
@@ -452,7 +463,7 @@ def entete(run, etat_run):
         # Le récapitulatif de la configuration s'ouvre au clic, sans prendre de place
         if run["config"]:
             with st.popover("Configuration"):
-                section_recapitulatif(run["config"])
+                section_recapitulatif(run["config"], run["dataset"])
 
 
 def messages_etat(run, etat_run, actif):
@@ -624,7 +635,7 @@ def etape_lancement():
     st.caption(
         "Vérifiez la configuration, choisissez le GPU, puis lancez l'entraînement."
     )
-    section_recapitulatif(config)
+    section_recapitulatif(config, st.session_state[etat.DATASET])
     st.divider()
     section_serveur()
     section_lancement(config, st.session_state.get(CLE_GPU))

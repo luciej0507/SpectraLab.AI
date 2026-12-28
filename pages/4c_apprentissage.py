@@ -15,7 +15,7 @@ from modules.comptes.auth import require_role
 from ui.apprentissage import etat
 from ui.apprentissage.etape1_dataset import etape_dataset
 from ui.apprentissage.etape4_lancement import etape_lancement
-from ui.apprentissage.navigation import bouton_retour, frise
+from ui.apprentissage.navigation import bandeau_dataset, bouton_retour, frise
 from ui.apprentissage.etape3_parametrage import etape_parametrage
 from ui.apprentissage.etape2_patching import etape_patching
 from ui.sidebar import render_sidebar
@@ -47,6 +47,12 @@ def main():
         st.session_state[etat.CONFIG],
     )
     frise(validees)
+
+    # Dernier entraînement de l'utilisateur (None s'il n'y en a pas)
+    run = lire_run_en_cours(st.session_state.get("username"))
+
+    # Rappel du dataset, juste sous la frise
+    bandeau_dataset(run)
     st.divider()
 
     # Message laissé par l'action précédente (affiché une seule fois)
@@ -56,7 +62,7 @@ def main():
 
     # Entraînement lancé précédemment : retrouvé même après avoir quitté l'application
     if (
-        lire_run_en_cours(st.session_state.get("username")) is not None
+        run is not None
         and st.session_state[etat.ETAPE] != etat.ETAPE_LANCEMENT
     ):
         st.info("Un entraînement lancé précédemment est disponible.")

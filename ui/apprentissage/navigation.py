@@ -1,8 +1,10 @@
-"""Navigation de la page Apprentissage : frise des étapes et bouton retour."""
+"""Navigation de la page Apprentissage : frise, bandeau du dataset et bouton retour."""
 
 import streamlit as st
 
 from modules.apprentissage.frise import ETAPES, etape_accessible, libelle_etape
+from modules.datasets.chemins import DATASETS_PATH
+from modules.datasets.exploration_dataset import chemin_relatif
 from ui.apprentissage import etat
 from ui.apprentissage.styles import css_etapes_validees
 
@@ -32,6 +34,33 @@ def frise(validees):
         if clic:
             st.session_state[etat.ETAPE] = index
             st.rerun()
+
+
+def bandeau_dataset(run):
+    """Affiche sous la frise le nom du dataset concerné (dès la 2e étape).
+
+    run est le dernier entraînement de l'utilisateur, ou None. A l'étape 4,
+    s'il y en a un, on affiche son dataset : il peut être différent de celui
+    choisi ensuite à l'étape 1.
+    """
+    etape = st.session_state[etat.ETAPE]
+    # A l'étape 1, on est en train de choisir : pas de bandeau
+    if etape == 0:
+        return
+
+    if etape == etat.ETAPE_LANCEMENT and run is not None:
+        texte = "Dataset de l'entraînement"
+        chemin = run["dataset"]
+    else:
+        texte = "Dataset sélectionné"
+        chemin = st.session_state[etat.DATASET]
+
+    # Aucun dataset connu (session perdue par exemple) : rien à afficher
+    if chemin is None:
+        return
+
+    with st.container(border=True):
+        st.markdown(f"{texte} : **{chemin_relatif(DATASETS_PATH, chemin)}**")
 
 
 def bouton_retour():
