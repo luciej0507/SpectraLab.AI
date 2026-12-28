@@ -1,4 +1,4 @@
-# Application HSI (ISEN / LabISEN)
+# SpectraLab.AI
 
 Application web pour gérer des datasets hyperspectraux et lancer des entraînements.
 Elle fonctionne avec Docker : une seule commande démarre tout.
@@ -52,8 +52,8 @@ entraînement ne tourne.
 ### 1. Récupérer le code
 
 ```bash
-git clone https://github.com/luciej0507/labisen-hsi-app.git
-cd labisen-hsi-app
+git clone https://github.com/luciej0507/SpectraLab.AI.git
+cd SpectraLab.AI
 ```
 
 ### 2. Configurer le fichier `.env`
