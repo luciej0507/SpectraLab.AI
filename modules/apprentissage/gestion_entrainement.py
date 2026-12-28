@@ -247,6 +247,8 @@ def construire_run(job: dict) -> dict:
         "statut": statut,
         "config": config,
         "dataset": job["parametres"].get("dataset"),
+        "cree_le": job.get("cree_le"),
+        "termine_le": job.get("termine_le"),
     }
 
 
@@ -295,6 +297,8 @@ def lire_run_en_cours(utilisateur):
         config        : contenu de config.json (ou la configuration demandée
                         si le run n'a pas encore démarré)
         dataset       : chemin du dataset utilisé par l'entraînement
+        cree_le       : date à laquelle l'entraînement a été demandé
+        termine_le    : date de fin, ou None tant que l'entraînement n'est pas fini
     """
     jobs = get_jobs_collection()
     job = dernier_entrainement(jobs, utilisateur)

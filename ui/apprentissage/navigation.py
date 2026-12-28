@@ -1,8 +1,11 @@
-"""Navigation de la page Apprentissage : frise, bandeau du dataset et bouton retour."""
+"""Navigation de la page Apprentissage : frise, bandeau du dataset, dernier entraînement et retour."""
 
 import streamlit as st
 
+from modules.accueil_user import formater_date
+from modules.apprentissage.etape_lancement_suivi import etat_du_run
 from modules.apprentissage.frise import ETAPES, etape_accessible, libelle_etape
+from modules.apprentissage.gestion_entrainement import oublier_run
 from modules.datasets.chemins import DATASETS_PATH
 from modules.datasets.exploration_dataset import chemin_relatif
 from ui.apprentissage import etat
@@ -61,6 +64,37 @@ def bandeau_dataset(run):
 
     with st.container(border=True):
         st.markdown(f"{texte} : **{chemin_relatif(DATASETS_PATH, chemin)}**")
+
+
+def message_entrainement(run):
+    """Signale le dernier entraînement, avec son état et sa date.
+
+    Un entraînement fini peut être masqué : ses fichiers et son run MLflow
+    sont conservés.
+    """
+    # "vivant" : l'entraînement attend son tour ou est en train de tourner
+    if run["vivant"]:
+        # Pas encore de date de fin : on affiche la date de la demande
+        date = formater_date(run["cree_le"])
+        st.info(f"Un entraînement est en cours, lancé le {date}.")
+    else:
+        libelles = {
+            "termine": "terminé le",
+            "arrete": "arrêté le",
+            "erreur": "en erreur depuis le",
+        }
+        texte_etat = libelles.get(etat_du_run(run), "terminé le")
+        date = formater_date(run["termine_le"])
+        st.info(f"Dernier entraînement {texte_etat} {date}.")
+
+    colonne_voir, colonne_masquer, _ = st.columns([2, 1, 3])
+    if colonne_voir.button("Voir le suivi de l'entraînement", width="stretch"):
+        st.session_state[etat.ETAPE] = etat.ETAPE_LANCEMENT
+        st.rerun()
+    # Un entraînement en cours ne peut pas être masqué
+    if not run["vivant"] and colonne_masquer.button("Masquer", width="stretch"):
+        oublier_run(st.session_state.get("username"))
+        st.rerun()
 
 
 def bouton_retour():

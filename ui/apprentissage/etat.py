@@ -21,6 +21,9 @@ ETAPE_LANCEMENT = 3
 SELECTION = "appr_selection"
 CONFIRMER_CHANGEMENT = "appr_confirmer_changement"
 
+# Étape 1 : désélection du dataset validé en attente de confirmation
+CONFIRMER_DESELECTION = "appr_confirmer_deselection"
+
 # Étape 2 : annulation du patching en attente de confirmation
 CONFIRMER_ANNULATION = "appr_confirmer_annulation"
 

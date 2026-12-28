@@ -15,7 +15,12 @@ from modules.comptes.auth import require_role
 from ui.apprentissage import etat
 from ui.apprentissage.etape1_dataset import etape_dataset
 from ui.apprentissage.etape4_lancement import etape_lancement
-from ui.apprentissage.navigation import bandeau_dataset, bouton_retour, frise
+from ui.apprentissage.navigation import (
+    bandeau_dataset,
+    bouton_retour,
+    frise,
+    message_entrainement,
+)
 from ui.apprentissage.etape3_parametrage import etape_parametrage
 from ui.apprentissage.etape2_patching import etape_patching
 from ui.sidebar import render_sidebar
@@ -61,14 +66,8 @@ def main():
         st.success(message)
 
     # Entraînement lancé précédemment : retrouvé même après avoir quitté l'application
-    if (
-        run is not None
-        and st.session_state[etat.ETAPE] != etat.ETAPE_LANCEMENT
-    ):
-        st.info("Un entraînement lancé précédemment est disponible.")
-        if st.button("Voir le suivi de l'entraînement"):
-            st.session_state[etat.ETAPE] = etat.ETAPE_LANCEMENT
-            st.rerun()
+    if run is not None and st.session_state[etat.ETAPE] != etat.ETAPE_LANCEMENT:
+        message_entrainement(run)
 
     # Les étapes Patching (1) et Paramétrage (2) ont besoin d'un dataset.
     # Il peut manquer si la session a été perdue (mise en veille, rechargement).

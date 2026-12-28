@@ -55,10 +55,21 @@ def afficher_carte(chemin, index, selectionnee):
             width="stretch",
         )
         if clic:
-            # Un clic sur la carte choisie annule la sélection, sinon il la choisit
-            st.session_state[etat.SELECTION] = None if selectionnee else chemin
-            # Changer de sélection annule une confirmation en attente
+            # Un nouveau clic sur une carte annule les confirmations en attente
             st.session_state[etat.CONFIRMER_CHANGEMENT] = None
+            st.session_state[etat.CONFIRMER_DESELECTION] = False
+
+            if not selectionnee:
+                st.session_state[etat.SELECTION] = chemin
+            elif chemin != st.session_state.get(etat.DATASET):
+                # Carte cochée mais pas validée : on la décoche simplement
+                st.session_state[etat.SELECTION] = None
+            elif st.session_state.get(etat.VERSION) is None:
+                # Dataset validé, sans patching choisi : rien d'important à perdre
+                deselectionner_dataset()
+            else:
+                # Dataset validé avec un patching choisi : on demande confirmation
+                st.session_state[etat.CONFIRMER_DESELECTION] = True
             st.rerun()
 
 
@@ -76,6 +87,19 @@ def grille_cartes(complets):
                 afficher_carte(chemin, debut + decalage, chemin == selection)
 
 
+def deselectionner_dataset():
+    """Oublie le dataset validé, le format de patches et la configuration.
+
+    Les étapes suivantes redeviennent alors inaccessibles. Les fichiers de
+    patches et les entraînements déjà lancés ne sont pas touchés.
+    """
+    st.session_state[etat.SELECTION] = None
+    st.session_state[etat.DATASET] = None
+    st.session_state[etat.VERSION] = None
+    st.session_state[etat.CONFIG] = None
+    st.session_state[etat.CONFIRMER_DESELECTION] = False
+
+
 def valider_dataset(chemin):
     """Enregistre le dataset validé et ouvre l'étape suivante.
 
@@ -87,6 +111,7 @@ def valider_dataset(chemin):
         st.session_state[etat.CONFIG] = None
     st.session_state[etat.DATASET] = chemin
     st.session_state[etat.CONFIRMER_CHANGEMENT] = None
+    st.session_state[etat.CONFIRMER_DESELECTION] = False
     st.session_state[etat.ETAPE] = 1
     st.rerun()
 
@@ -107,6 +132,24 @@ def demander_confirmation():
         valider_dataset(en_attente)
     if col2.button("Annuler", width="stretch"):
         st.session_state[etat.CONFIRMER_CHANGEMENT] = None
+        st.rerun()
+
+
+def demander_confirmation_deselection():
+    """Affiche l'avertissement de désélection, s'il y en a une en attente."""
+    if not st.session_state.get(etat.CONFIRMER_DESELECTION):
+        return
+
+    st.warning(
+        "Désélectionner ce dataset réinitialisera le patching choisi "
+        "et le paramétrage. Voulez-vous continuer ?"
+    )
+    col1, col2 = st.columns(2)
+    if col1.button("Confirmer la désélection", type="primary", width="stretch"):
+        deselectionner_dataset()
+        st.rerun()
+    if col2.button("Annuler", key="annuler_deselection", width="stretch"):
+        st.session_state[etat.CONFIRMER_DESELECTION] = False
         st.rerun()
 
 
@@ -153,3 +196,4 @@ def etape_dataset():
             valider_dataset(selection)
 
     demander_confirmation()
+    demander_confirmation_deselection()
